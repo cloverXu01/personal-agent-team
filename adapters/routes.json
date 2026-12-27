@@ -1,0 +1,10 @@
+{
+  "assistant": "picode",
+  "pmo": "codex",
+  "architect": "claude",
+  "worker": "codex",
+  "research": "claude",
+  "qa": "claude",
+  "supervisor": "claude",
+  "librarian": "picode"
+}
