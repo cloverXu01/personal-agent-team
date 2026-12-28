@@ -14,10 +14,11 @@ class Policy(unittest.TestCase):
     def test_direct(self):
         self.assertEqual(operations.parse("请在默认工作区修改 calc.py，把减法改为加法并运行测试").file, "calc.py")
         self.assertEqual(operations.parse("项目 sample：查看 Git diff").project, "sample")
+        self.assertEqual(operations.parse("工作区：创建 a.py 并修改 b.py").action, "project")
         self.assertIsNone(operations.parse("举例：工作区：创建 x.py"))
         self.assertIsNone(operations.parse("公开问 工作区：运行测试"))
         for body in ("修改 ../x.py", "创建 a.py 并删除 b.py", "读取 /etc/passwd", "运行 bash",
-                     "修改 a.py 并发布", "读取 .env", "修改 a.py/b", "创建 a.py 并修改 b.py",
+                     "修改 a.py 并发布", "读取 .env", "修改 a.py/b",
                      "修改 a.py 并推送", "修改 a.py 运行命令", "修改 a.py\n改 b.py"):
             with self.subTest(body=body), self.assertRaises(ValueError):
                 operations.parse("工作区：" + body)
@@ -52,7 +53,7 @@ class Policy(unittest.TestCase):
                 with self.assertRaises(subprocess.TimeoutExpired):
                     workspace.execute(state, task, "model", ("fixed", "fixed"))
             self.assertEqual(file.read_text(), "x = 3")
-            with self.assertRaises((ValueError, OSError)):
+            with self.assertRaises(workspace.VerificationFailed):
                 workspace.execute(state, operations.parse("项目 unknown：列出文件"), "model", ("a", "b"))
 
     def test_preconditions(self):

@@ -1,6 +1,8 @@
 """Fixed operations inside a fresh mount, process, user and network namespace."""
 import ctypes
 import errno
+import importlib.util
+import json
 import os
 from pathlib import Path
 import resource
@@ -39,20 +41,21 @@ def compare(action):
     # Construct the index from plain files. Never trust a project's .git or config.
     os.chdir("/scratch")
     git("init", "-q", "--template=")
-    for path in Path("/base").iterdir():
-        shutil.copyfile(path, path.name)
+    shutil.copytree("/base", ".", dirs_exist_ok=True)
     git("add", "-A")
     git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid",
         "commit", "-qm", "baseline", "--allow-empty", "--no-gpg-sign")
     for path in Path("/base").iterdir():
-        Path(path.name).unlink()
-    for path in Path("/work").iterdir():
-        shutil.copyfile(path, path.name)
+        if path.is_dir():
+            shutil.rmtree(path.name)
+        else:
+            Path(path.name).unlink()
+    shutil.copytree("/work", ".", dirs_exist_ok=True)
     if action == "status":
         return git("status", "--short", "--untracked-files=all")
     git("add", "-N", ".")
     return git("diff", "--no-ext-diff", "--no-textconv", "--no-color",
-               "--stat" if action == "stat" else "--patch")
+               "--numstat" if action == "stat" else "--patch")
 
 
 if __name__ == "__main__":
@@ -65,14 +68,26 @@ if __name__ == "__main__":
     elif action in ("build", "test"):
         resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
         restrict()
-        sources = list(Path("/work").glob("*.py"))
-        if not sources:
+        root = Path("/work")
+        for path in root.rglob("*.json"):
+            json.loads(path.read_text())
+        sources = list(root.rglob("*.py"))
+        if not sources and (action == "test" or not any(root.rglob("*.json"))):
             sys.exit(2)
         for path in sources:
             compile(path.read_text(), path.name, "exec")
         if action == "test":
-            sys.path.insert(0, "/work")
-            suite = unittest.defaultTestLoader.discover("/work")
+            sys.path[:0] = ["/work", "/work/src"]
+            suite = unittest.TestSuite()
+            for path in sorted(root.rglob("test*.py")):
+                # Include tests/ trees without package markers. Keep package
+                # names for relative imports and avoid same-basename collisions.
+                name = ".".join(path.relative_to(root).with_suffix("").parts)
+                spec = importlib.util.spec_from_file_location(name, path)
+                module = importlib.util.module_from_spec(spec)
+                sys.modules[name] = module
+                spec.loader.exec_module(module)
+                suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(module))
             result = unittest.TextTestRunner(stream=sys.stderr).run(suite)
             if not result.wasSuccessful() or result.testsRun <= len(result.skipped):
                 sys.exit(3)

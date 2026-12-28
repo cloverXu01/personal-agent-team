@@ -182,7 +182,7 @@ def run_cli(model, gateway, system, data, timeout, *, project=None):
             raise ValueError
         command, grants = project
         server = {"command": command[0], "args": command[1:]}
-        args[args.index("--max-turns") + 1] = "5"
+        args[args.index("--max-turns") + 1] = "16" if "mcp__project__propose" in grants else "5"
         args[args.index("--mcp-config") + 1] = json.dumps({"mcpServers": {"project": server}})
         args[-1:] = ["--permission-mode", "default", "--allowed-tools", *grants, "-p"]
     with tempfile.TemporaryDirectory(dir=RAM) as tmp:
@@ -238,6 +238,7 @@ class Conversation:
 
     def reset(self):
         self.preferences.pending = None
+        self.proposal = {}
         self.recalled = ()
         self.history.clear()
         self.task = {}
@@ -246,6 +247,8 @@ class Conversation:
 
     def expire(self, now):
         self.preferences.expire(now)
+        if self.proposal and now >= self.proposal["deadline"]:
+            self.proposal.clear()
         if self.selection_until and now >= self.selection_until:
             self.auto()
             self.reset()
@@ -294,12 +297,14 @@ class Conversation:
                 role, chosen, binding = routing.resolve(approved, model, self.routes, "worker", None)["draft"]
             except (ValueError, KeyError):
                 return "指令或选型不受支持，未执行。" + workspace.HELP
-            editing = request.action in ("edit", "create")
+            editing = request.action in ("edit", "create", "project")
+            if editing:
+                self.proposal.clear()
             if self.activity:
                 self.activity.begin("project", role, chosen if editing else "本地")
             self.outcome = "tool_failed"
             try:
-                reply = workspace.execute(self.memory_state, request, chosen, binding)
+                reply = workspace.execute(self.memory_state, request, chosen, binding, pending=self.proposal)
                 self.outcome = "tool_ok"
                 return reply
             except workspace.VerificationFailed as exc:

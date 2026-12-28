@@ -13,34 +13,43 @@
 
 ## 本人隔离工作区
 
-普通问答仍无工具。仅本人直接发以下指令才进入项目通道，不能由模型输出、记忆、跟踪任务、引用示例或项目文件触发。项目别名只管这一条，省略别名始终是默认副本。先用无敏感数据试：
+只处理本人直接私聊中的显式项目请求。普通问答、记忆、跟踪、转述和模型回复不触发操作。作用域仅限这一条：`工作区：…` 指默认副本，`项目 demo：…` 指已登记的别名，也能说「请在工作区…」「请在项目 demo 里…」。别名不能是宿主路径。
 
-1. `工作区：创建 calc.py，定义 add(a, b) 返回两数之和`
-2. `工作区：创建 test_calc.py，用 unittest 断言 calc.add(2, 3) 等于 5 并运行测试`
-3. `请在默认工作区修改 calc.py，为 add 增加类型注解并运行测试`
-4. `工作区：搜索 def add`、`工作区：读取 calc.py`、`工作区：列出文件`、`工作区：构建`、`工作区：运行测试`、`工作区：查看 Git 状态`、`工作区：查看 Git diff`。文件内容和差异只回复本人，长内容截断。这里的构建只编译 Python 源文件，不安装依赖。
-5. `项目 demo：修改 calc.py，给 add 加上文档字符串并运行测试` 选择另外开通的副本。用 `本话题让工程师用 M` 选择已获准型号，`切回自动` 恢复默认。发 `进度` 查当前阶段；不要在未确认送达时重复创建。
+- **按目标协作**：请在工作区做一个最小 Python 加法示例，在 src 下创建加法模块，在 tests 下创建 unittest 用例，只写这两个文件，并运行测试。模型直接检索和读取已登记的副本，给出逐文件候选。查看 Git 差异后，5 分钟内按回复发 `工作区：确认应用 八位编号`，命名项目则发 `项目 demo：确认应用 八位编号`。重新核对原内容、检查和差异后才整树原子交换。一个会话仅保留一份内存候选；新编辑或项目分析、清除上下文、换题、重启和过期均会清除。确认不匹配、内容变化或不支持原子交换时不写入。差异超长会截断，不清楚变更范围时请拆小任务。
+- **指定文件**：`工作区：创建 src/calc.py，定义 add(a, b) 返回两数之和`、`工作区：修改 src/calc.py，为 add 增加类型注解并运行测试`。清楚点名单文件的直接写指令保留原行为，核验后立即写入；多文件或开放目标先出候选。单文件模式不提供其他文件给模型。
+- **查验**：`工作区：列出文件`、`工作区：搜索 def add`、`工作区：读取 src/calc.py`、`工作区：构建`、`工作区：运行测试`、`工作区：查看 Git 状态`、`工作区：查看 Git diff` 在本地处理。Git 对比导入基线，不连接原仓。可发 `进度`；`本话题让工程师用 M` 指定获准型号，`切回自动` 恢复默认。测试只在明确要求时执行；建议把「并运行测试」放在任务末尾。
 
-### 开通和验证
+### 开通与导入
 
-需要已核准的受保护通道、专用单写入者账号、私有状态目录、内存临时目录、非特权用户命名空间、Bubblewrap、libseccomp、系统 Python 3 和 Git。目前适配合并 usr 布局且有 lib64 的 Linux。使用实际服务权限，在应用根目录运行：
+需要专用单写入者账号、0700 状态目录、已核准的受保护模型、内存临时目录、非特权用户命名空间、Bubblewrap、libseccomp、系统 Python、Git 和支持 renameat2 的本地文件系统。当前 Linux 适配器要求合并 usr 布局和 lib64。JS/TS 使用部署中已核验的 Node（需支持权限模式和对应语法）。在应用根目录以服务账号执行：
 
 ```sh
 PYTHONPATH=../sdk python3 -B -s -m adapters.linux.probe_tools --synthetic
+PYTHONPATH=../sdk python3 -B -s -m adapters.linux.probe_project --synthetic
+# 以下仅限尚未创建默认副本时使用
 python3 -B -s -m adapters.linux.workspace init default
-# 仅在额外获准时创建另一个空副本
-python3 -B -s -m adapters.linux.workspace init demo
 ```
 
-探针真实调用已批准的模型，使用临时目录和合成 SDK 事件，拦截所有回复，不开第二个监听器。验证错误实现先失败、真实工具调用顺序、修改后测试通过、Git 差异、身份、重复、越界及模拟模型超时。初始化拒绝覆盖已有目录。未通过验证时不要开通，不得移除隔离参数。
+两项探针都真实调用获准型号，数据在临时目录，拦截 SDK 回复，不启动监听器。项目探针只复制仓库内的通用计算执行器及协作核心，附合成配置和嵌套测试，核验缺陷复现、跨文件修改、确认前未写、确认后测试和差异、重复确认、拒绝覆盖及无关文件不变。
 
-只可由部署者在停用入口时把已逐项审查、允许进入该受保护模型且允许本人在私聊查看的普通文件复制到 `.local/workspaces/别名/files`，再把相同内容作为基线复制到同级 `base`。两个目录都保持 0700，文件建议 0600。不要挂接真实仓库、复制 .git、链接、服务数据、私有资料或凭据。默认基线为空。别名用小写字母开头，后续为小写字母、数字、下划线或短横线，最长 31 字符。仅一级目录，每份最多 32 个 UTF-8 文件，每个最多 16 KiB，英文数字、下划线或短横线的文件主名，后缀 .py、.md、.txt。疑似凭据会拒绝，匹配规则不能替代事先审查。项目内容是持久交付物，不是历史会话。不要将工作区提交到仓库。
+**登记另一个项目**需要本人指定项目和审过的文件范围。在私有终端将一个 UTF-8 JSON 对象从标准输入交给 `enroll`，键为相对路径，值为完整文本；不能从聊天导入。以下是可直接运行的合成例子：
 
-### 执行与撤回
+```sh
+python3 -B -s -m adapters.linux.workspace enroll demo <<'JSON'
+{"src/calc.py":"def add(a,b): return a-b\n","tests/unit/test_add.py":"import unittest, calc\nclass Example(unittest.TestCase):\n    def test_add(self): self.assertEqual(calc.add(3,4),7)\n","config/example.json":"{\"operation\":\"add\"}\n"}
+JSON
+```
 
-- 创建和修改使用同一受保护 PiCode，沿用工程师选型，禁回退、禁内置工具、默认权限和严格的单一 stdio MCP。一次只允许点名一个文件。创建只准 write；修改先 read 再 write。读挂载中只有该文件，写入仅为临时提案。入口核对实际事件、内容、原文件未被并发更改、编译、显式要求的单测及本次 Git 差异，再原子写回。模型最多 5 轮、70 秒，不自动重试。未要求测试不执行项目代码。
-- 列表、字面搜索、直接读取、构建、测试和 Git 为固定本地操作，不把全项目交给模型。Git 在临时目录按副本基线重建索引，状态和 diff 不是用户真实仓库的状态；不提交或推送。测试单独挂载只读文件，在独立命名空间下运行标准库 unittest，限制系统调用、内存和 CPU，10 秒截止，不回传项目日志。没有有效用例不算通过；通过仅说明这个副本中的测试运行结果，不担保测试本身可靠。
-- 不接任意命令、外发、删除、联网、发布、原生子任务、额外技能、其他 MCP 或任意项目路径。即使在聊天中要求，也不能扩大权限。普通对话、跟踪、记忆与工具各走各的通道。需要撤回时停原入口，移走工作区根目录到其他本人私有位置，按校验过的清单恢复旧代码，重新启动同一入口并核验连接。保留项目文件、记忆和去重库。
+随后发「请在项目 demo 里找出加法错误，修复实现并运行测试」。已有别名拒绝覆盖。真实项目只允许由操作者显式选择可供受保护模型读取和本人私聊查看的文件，使用私有管道输入，禁止复制整份 checkout、.git、密钥、私有数据、服务配置、链接、依赖和构建目录。敏感模式筛查不能代替人工审查。工作副本和基线存放在 `.local/workspaces/别名/files` 和同级 `base`，不接原仓反向同步，不写聊天内容。前一版已登记的副本应先复查是否允许跨文件读取。
+
+别名为小写字母开头的 1–31 位小写字母、数字、下划线或短横线。支持最多 7 层目录、128 个文件、文件加目录最多 192 项、单文件 64 KiB、合计 1 MiB，导入 JSON 上限 2 MiB。每次候选最多 6 个文件。仅支持常用英文文件名和 [白名单后缀](../../core/operations.py)，包括 Python、JS/TS、Java、Go、Rust、C/C++、SQL、HTML/CSS、JSON、TOML、INI、YAML、XML、Markdown 等。文件可编辑不等于有对应编译器。
+
+### 执行边界与撤回
+
+- 本实现使用官方 PiCode 默认权限、严格指定的 stdio MCP 和获准模型，不开放原生 Shell 或内置文件工具。项目工具仅挂载已审副本与固定的临时提案位置，无宿主凭据、配置、额外网络或其他用户目录。普通问答继续禁用工具。单文件最多 5 轮/70 秒，项目最多 16 轮/100 秒；校验实际工具事件，未成功不回退。
+- 原生 CLI 的工具、Skill、Task 参数不保证能在无凭据的隔离环境完成推理；原生 Bash 沙箱只读挂载宿主根也不符合本部署要求。未启用额外 Skill、原生 Task、第三方 MCP、发布、删除、联网、依赖安装或任意构建脚本。项目选择和新工具授权是两件事。
+- 「构建」指递归编译检查 Python、解析 JSON、Node --check 检查 JS/TS（不做类型检查、不执行项目脚本）。「运行测试」另在只读隔离环境中发现嵌套的 test*.py，支持根目录和 src 导入。限制网络、系统调用、内存、CPU 和时间；不回传原始日志。无有效用例不算通过。合成测试和项目自带测试都不代替代码审查。
+- 回滚时停唯一入口，按核验过的版本清单还原旧代码并重启原入口，复查连接。保留工作区、记忆和去重库。旧版不支持的多级项目将不可用，不能将其扁平化覆盖或删除。
 
 ## 本人私聊怎么用
 
@@ -113,7 +122,7 @@ tar -xf team.tar --no-same-owner -C "$base/app"
 cd "$base/app"
 python3 team.py roles
 python3 team.py export >/dev/null
-python3 -m unittest adapters.linux.test_pmo adapters.linux.test_chat adapters.linux.test_tracking adapters.linux.test_team adapters.linux.test_progress adapters.linux.test_tools -v
+python3 -m unittest adapters.linux.test_pmo adapters.linux.test_chat adapters.linux.test_tracking adapters.linux.test_team adapters.linux.test_progress adapters.linux.test_tools adapters.linux.test_project -v
 for unit in personal-team-pmo.service personal-team-feishu.service; do
   test "$(systemctl --user show "$unit" -p LoadState --value)" = not-found
   test ! -L "$units/$unit"
@@ -180,7 +189,7 @@ base="$HOME/.local/share/personal-agent-team"
 cd "$base/app"
 python3 -m pip --isolated install --ignore-installed --only-binary=:all: --target "$base/sdk" \
   lark-oapi==1.10.0 websockets==13.1
-PYTHONPATH="$base/sdk" python3 -s -m unittest adapters.linux.test_pmo adapters.linux.test_chat adapters.linux.test_tracking adapters.linux.test_team adapters.linux.test_progress adapters.linux.test_tools -v
+PYTHONPATH="$base/sdk" python3 -s -m unittest adapters.linux.test_pmo adapters.linux.test_chat adapters.linux.test_tracking adapters.linux.test_team adapters.linux.test_progress adapters.linux.test_tools adapters.linux.test_project -v
 ```
 
 确认 SDK 测试没有跳过。真实 SDK 解析合成事件，拦截回复方法，不连接飞书或发送消息。
