@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 
-from . import pmo
+from . import chat, pmo
 
 CONFIG = pmo.STATE / "feishu.json"
 
@@ -74,15 +74,36 @@ def claim(db, event_id, message_id, now):
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("CREATE TABLE IF NOT EXISTS seen (event TEXT PRIMARY KEY, "
                      "message TEXT UNIQUE, received INTEGER)")
+        conn.execute("CREATE TABLE IF NOT EXISTS receipt (message TEXT PRIMARY KEY, status TEXT)")
         conn.execute("DELETE FROM seen WHERE received < ?", (now - 86400,))
+        conn.execute("DELETE FROM receipt WHERE message NOT IN (SELECT message FROM seen)")
         return conn.execute("INSERT OR IGNORE INTO seen VALUES (?, ?, ?)",
                             (digest(event_id), digest(message_id), now)).rowcount == 1
 
 
-def deliver(item, db, reply):
+def receipts(db):
+    if not db.exists():
+        return {}
+    with closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='receipt'").fetchone():
+            return {}
+        return dict(conn.execute("SELECT status, count(*) FROM receipt GROUP BY status"))
+
+
+def deliver(item, db, reply, conversation=None):
     event, message, text = item
-    if claim(db, event, message, int(time.time())):
-        reply(message, pmo.ask(text))
+    if not claim(db, event, message, int(time.time())):
+        return
+    status = "failed"
+    try:
+        result = conversation.answer(text) if conversation else pmo.ask(text)
+        reply(message, result)
+        status = "accepted"
+    finally:
+        if conversation:
+            status = conversation.outcome + ":" + status
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute("INSERT INTO receipt VALUES (?, ?)", (digest(message), status))
 
 
 def build(cfg, enqueue):
@@ -112,14 +133,19 @@ def build(cfg, enqueue):
 
 
 def listen():
-    pending = queue.Queue(maxsize=32)
+    pending = queue.Queue(maxsize=8)
+    conversation = chat.Conversation()
     client, reply = build(config(), pending.put_nowait)
 
     def process():
         while True:
-            item = pending.get()
             try:
-                deliver(item, pmo.STATE / "seen.sqlite", reply)
+                item = pending.get(timeout=5)
+            except queue.Empty:
+                conversation.expire(time.monotonic())
+                continue
+            try:
+                deliver(item, pmo.STATE / "seen.sqlite", reply, conversation)
             except Exception:
                 # No payload/error logging or replay on ambiguous delivery.
                 (pmo.STATE / "delivery-failed").touch()
@@ -135,8 +161,12 @@ if __name__ == "__main__":
     os.umask(0o077)
     logging.disable(logging.CRITICAL)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("setup", "listen"))
+    parser.add_argument("action", choices=("setup", "listen", "receipts"))
     try:
-        (setup if parser.parse_args().action == "setup" else listen)()
+        action = parser.parse_args().action
+        if action == "receipts":
+            print(json.dumps(receipts(pmo.STATE / "seen.sqlite")))
+        else:
+            (setup if action == "setup" else listen)()
     except Exception:
         sys.exit("请检查新应用配置、文件权限、依赖或连接状态。")

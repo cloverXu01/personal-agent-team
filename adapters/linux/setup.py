@@ -7,7 +7,6 @@ import sys
 import tempfile
 
 import team
-from . import feishu
 
 ROOT = team.ROOT.parent
 
@@ -59,7 +58,7 @@ def main():
         if not sys.stdin.isatty() or not sys.stderr.isatty():
             sys.exit("需本人在私有交互终端操作。")
         if action == "new-app":
-            if feishu.CONFIG.exists() or (ROOT / "registration/config.json").exists():
+            if (team.ROOT / ".local/feishu.json").exists() or (ROOT / "registration/config.json").exists():
                 sys.exit("已有配置，停止创建。")
             cmd = [ROOT / "lark-cli", "config", "init", "--new", "--brand", "feishu",
                    "--name", "personal-team-standalone", "--lang", "zh"]
