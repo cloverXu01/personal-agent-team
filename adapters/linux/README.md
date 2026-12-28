@@ -11,6 +11,37 @@
 | 模型 | PiCode 默认关闭。可单独开启受限公开问答；本人授权并核验受保护网关后才支持自由工作问答。 |
 | 飞书 | 第二个可选服务。官方长连接，只回复新应用中本人的私聊文本，未授权时保持禁用。 |
 
+## 本人隔离工作区
+
+普通问答仍无工具。仅本人直接发以下指令才进入项目通道，不能由模型输出、记忆、跟踪任务、引用示例或项目文件触发。项目别名只管这一条，省略别名始终是默认副本。先用无敏感数据试：
+
+1. `工作区：创建 calc.py，定义 add(a, b) 返回两数之和`
+2. `工作区：创建 test_calc.py，用 unittest 断言 calc.add(2, 3) 等于 5 并运行测试`
+3. `请在默认工作区修改 calc.py，为 add 增加类型注解并运行测试`
+4. `工作区：搜索 def add`、`工作区：读取 calc.py`、`工作区：列出文件`、`工作区：构建`、`工作区：运行测试`、`工作区：查看 Git 状态`、`工作区：查看 Git diff`。文件内容和差异只回复本人，长内容截断。这里的构建只编译 Python 源文件，不安装依赖。
+5. `项目 demo：修改 calc.py，给 add 加上文档字符串并运行测试` 选择另外开通的副本。用 `本话题让工程师用 M` 选择已获准型号，`切回自动` 恢复默认。发 `进度` 查当前阶段；不要在未确认送达时重复创建。
+
+### 开通和验证
+
+需要已核准的受保护通道、专用单写入者账号、私有状态目录、内存临时目录、非特权用户命名空间、Bubblewrap、libseccomp、系统 Python 3 和 Git。目前适配合并 usr 布局且有 lib64 的 Linux。使用实际服务权限，在应用根目录运行：
+
+```sh
+PYTHONPATH=../sdk python3 -B -s -m adapters.linux.probe_tools --synthetic
+python3 -B -s -m adapters.linux.workspace init default
+# 仅在额外获准时创建另一个空副本
+python3 -B -s -m adapters.linux.workspace init demo
+```
+
+探针真实调用已批准的模型，使用临时目录和合成 SDK 事件，拦截所有回复，不开第二个监听器。验证错误实现先失败、真实工具调用顺序、修改后测试通过、Git 差异、身份、重复、越界及模拟模型超时。初始化拒绝覆盖已有目录。未通过验证时不要开通，不得移除隔离参数。
+
+只可由部署者在停用入口时把已逐项审查、允许进入该受保护模型且允许本人在私聊查看的普通文件复制到 `.local/workspaces/别名/files`，再把相同内容作为基线复制到同级 `base`。两个目录都保持 0700，文件建议 0600。不要挂接真实仓库、复制 .git、链接、服务数据、私有资料或凭据。默认基线为空。别名用小写字母开头，后续为小写字母、数字、下划线或短横线，最长 31 字符。仅一级目录，每份最多 32 个 UTF-8 文件，每个最多 16 KiB，英文数字、下划线或短横线的文件主名，后缀 .py、.md、.txt。疑似凭据会拒绝，匹配规则不能替代事先审查。项目内容是持久交付物，不是历史会话。不要将工作区提交到仓库。
+
+### 执行与撤回
+
+- 创建和修改使用同一受保护 PiCode，沿用工程师选型，禁回退、禁内置工具、默认权限和严格的单一 stdio MCP。一次只允许点名一个文件。创建只准 write；修改先 read 再 write。读挂载中只有该文件，写入仅为临时提案。入口核对实际事件、内容、原文件未被并发更改、编译、显式要求的单测及本次 Git 差异，再原子写回。模型最多 5 轮、70 秒，不自动重试。未要求测试不执行项目代码。
+- 列表、字面搜索、直接读取、构建、测试和 Git 为固定本地操作，不把全项目交给模型。Git 在临时目录按副本基线重建索引，状态和 diff 不是用户真实仓库的状态；不提交或推送。测试单独挂载只读文件，在独立命名空间下运行标准库 unittest，限制系统调用、内存和 CPU，10 秒截止，不回传项目日志。没有有效用例不算通过；通过仅说明这个副本中的测试运行结果，不担保测试本身可靠。
+- 不接任意命令、外发、删除、联网、发布、原生子任务、额外技能、其他 MCP 或任意项目路径。即使在聊天中要求，也不能扩大权限。普通对话、跟踪、记忆与工具各走各的通道。需要撤回时停原入口，移走工作区根目录到其他本人私有位置，按校验过的清单恢复旧代码，重新启动同一入口并核验连接。保留项目文件、记忆和去重库。
+
 ## 本人私聊怎么用
 
 - **查选型**：问「有哪些模型可用？」「各角色分别用什么模型」「监督员用的是什么模型？」。答案来自当前授权，只有一个时明确说明；聊天不能注册新型号。以下用 M 代表复制的完整型号，不能直接输入 M。
@@ -28,7 +59,7 @@
 - **已获准的受保护模式**：直接问「有哪些角色，能用哪个型号？」→「我时间不多，谁适合帮我准备评审？」→「列出三个准备动作」→「写成一句群里能用的话」。开放式问题由选定模型结合当前配置、真实角色表和任务摘要回答。自动模式按目标选视角，`@研究员` 可固定视角，`切回自动` 恢复自动选择。模型不能发群消息、访问文件、修改任务或派单。要求发群只提供草稿。聊天回包和模型建议都不是外部操作回执。请勿提供凭据、超出授权范围的资料或他人隐私。
 - **连续修订**：可以追加限制、纠正时间和修改当前草稿。受保护模式仅在进程内保留一个任务的角色、目标（最多 300 字）、有效约束和决定（各 600 字）、当前草稿（最多 3000 字），下一问随摘要提交给同一网关，不保存逐轮聊天记录。空闲 30 分钟、`清除上下文`、`换题`、显式换角色、查本地摘要、更换模型或服务重启会清除。用 `换个话题：…` 强制隔离；自然换题与纠正由模型判断。菜单查询不覆盖工作草稿。
 - **仅启用公开模式**：`你好`、`42+17=?`、`为什么天空是蓝色的？`、`帮我制定一个三天的学习计划`：匹配有限的公开问法时直接调用模型。不会把任意私聊原文自动转给模型。其他问题请先去除非公开内容，再明确用 `公开问 如何组织一次读书会？` 授权这一条。仅限单行、最多 600 字；已知的凭据、链接、命令、敏感资料特征会被拦截。检查不能识别所有隐私，请勿提供内部资料。未匹配时只给操作提示。
-- `@PMO 公开问 如何组织一次读书会？`：角色会影响模型回答。也可以单发 `@研究员`，再提问。助理整理文字，PMO 拆分交付，架构师比较方案，工程师说明实现思路，研究员列证据，测试员列边界，监督员核验条件，知识官提炼方法。均为文字职责视角，不代表独立复核、联网查证或实际执行。受保护模式可讨论实现思路，实际开发仍需独立引擎。
+- `@PMO 公开问 如何组织一次读书会？`：角色会影响模型回答。也可以单发 `@研究员`，再提问。助理整理文字，PMO 拆分交付，架构师比较方案，工程师说明实现思路，研究员列证据，测试员列边界，监督员核验条件，知识官提炼方法。均为文字职责视角，不代表独立复核、联网查证或实际执行。受保护模式可讨论实现思路，隔离项目另走上面的直接指令。
 - `再简短一点`、`公开追问 请把上面的建议压缩成三条`：仅公开模式沿用两轮、五分钟的追问限制，回答每轮最多保留前 600 字；开放式能力查询在此模式由本地回答。两种模式均不读取既有聊天历史。
 - `工作简报`、`知识 关键词`、`记忆`：只查离线快照，结果不进入问答上下文。也能问「我的工作简报有哪些？」「帮我查一下本地知识库里关于预算的内容」「看看我的记忆」，自然查询最多显示三条节选。未经识别的本地资料引用不触发模型代查。终端的 pmo ask 仍是离线入口，其角色选择与飞书独立。
 
@@ -62,7 +93,7 @@ probe 仅在 SDK 和模型都已安装后手动运行。它用合成身份、随
 在可信开发机上从审查过的提交打包。只转移白名单包，不复制工作区、.git、.local、账号或凭据，不在服务器登录 GitHub。
 
 ```sh
-git archive -o team.tar HEAD team.py core/roles.json core/协作约定.md core/collaboration.py core/memory.py core/routing.py core/activity.py adapters/routes.json adapters/offline.py \
+git archive -o team.tar HEAD team.py core/roles.json core/协作约定.md core/collaboration.py core/memory.py core/routing.py core/activity.py core/operations.py adapters/routes.json adapters/offline.py \
   adapters/linux skills/team-agenda/SKILL.md skills/team-delivery/SKILL.md \
   skills/team-distill/SKILL.md skills/team-evidence/SKILL.md \
   tasks/模板.md tasks/看板.md knowledge/模板.md memory/长期.md reviews/候选.md
@@ -82,7 +113,7 @@ tar -xf team.tar --no-same-owner -C "$base/app"
 cd "$base/app"
 python3 team.py roles
 python3 team.py export >/dev/null
-python3 -m unittest adapters.linux.test_pmo adapters.linux.test_chat adapters.linux.test_tracking adapters.linux.test_team adapters.linux.test_progress -v
+python3 -m unittest adapters.linux.test_pmo adapters.linux.test_chat adapters.linux.test_tracking adapters.linux.test_team adapters.linux.test_progress adapters.linux.test_tools -v
 for unit in personal-team-pmo.service personal-team-feishu.service; do
   test "$(systemctl --user show "$unit" -p LoadState --value)" = not-found
   test ! -L "$units/$unit"
@@ -149,7 +180,7 @@ base="$HOME/.local/share/personal-agent-team"
 cd "$base/app"
 python3 -m pip --isolated install --ignore-installed --only-binary=:all: --target "$base/sdk" \
   lark-oapi==1.10.0 websockets==13.1
-PYTHONPATH="$base/sdk" python3 -s -m unittest adapters.linux.test_pmo adapters.linux.test_chat adapters.linux.test_tracking adapters.linux.test_team adapters.linux.test_progress -v
+PYTHONPATH="$base/sdk" python3 -s -m unittest adapters.linux.test_pmo adapters.linux.test_chat adapters.linux.test_tracking adapters.linux.test_team adapters.linux.test_progress adapters.linux.test_tools -v
 ```
 
 确认 SDK 测试没有跳过。真实 SDK 解析合成事件，拦截回复方法，不连接飞书或发送消息。

@@ -22,7 +22,7 @@ class Activity:
 
     def begin(self, stage, role, model):
         with self.lock:
-            if stage == "draft":
+            if stage in ("draft", "project"):
                 self.steps = ()
             self.changed = self.clock()
             self.steps += (Step(stage, role, model, self.changed),)
@@ -44,9 +44,11 @@ class Activity:
         if not steps or (status != "waiting" and now - changed >= 1800):
             return "服务在线；暂无近期模型活动，不能据此判断模型可用。"
         end = now if status == "waiting" else changed
-        phases = {"draft": "起草", "review": "复核", "revise": "修订"}
-        states = {"ok": "已生成", "pass": "复核通过", "blocked": "复核受阻",
+        phases = {"project": "工作区", "draft": "起草", "review": "复核", "revise": "修订"}
+        states = {"verified": "已核验", "ok": "已生成", "pass": "复核通过", "blocked": "复核受阻",
                   "timeout": "超时", "failed": "失败", "waiting": "等待模型返回，尚未收到完整响应"}
+        if steps[-1].stage == "project":
+            states["waiting"] = "等待工具核验"
         def phase(step):
             return phases[step.stage] + "·" + self.label(step.role) + "/" + step.model
         path = " → ".join(map(phase, steps)) if brief else phase(steps[-1])
@@ -54,4 +56,4 @@ class Activity:
         if brief:
             return detail
         return f"服务在线；{detail}。最近活动：{int(now - changed)} 秒前" + (
-            "进入该阶段。" if status == "waiting" else "本次模型处理结束。")
+            "进入该阶段。" if status == "waiting" else "本次处理结束。")

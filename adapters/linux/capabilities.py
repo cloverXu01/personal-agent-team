@@ -91,6 +91,8 @@ def choices(text, role, default, approved, overrides):
         lines.append("角色代表文字职责，不授予执行权限。")
     elif text.casefold() in ("菜单", "帮助", "help", "menu", "agents"):
         lines.append(describe(text, role, default, True).split("\n", 1)[1])
+    if text.casefold() in ("菜单", "帮助", "help", "menu"):
+        lines.append("隔离项目需先开通。发「工作区：列出文件」「工作区：运行测试」「项目 demo：查看 Git diff」。")
     example = next((name for name in approved if name != default), default)
     lines.append(f"「这次让助理用 {example}：任务」仅本次；「本话题让监督员用 {example}」"
                  "指定复核角色的型号；「切回自动」重置。问「进度」或「在线吗」查最近活动。")

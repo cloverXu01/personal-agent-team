@@ -13,7 +13,7 @@ import time
 import unicodedata
 
 import team
-from core import collaboration, memory, routing
+from core import collaboration, memory, routing, operations
 from . import capabilities, cooperate, dialogue, pmo, preferences
 from .setup import ROOT, environment
 
@@ -164,11 +164,27 @@ def generate(model, role, question, context, gateway=None, *, stage="draft", tim
                   + "请优先直接回答问题，不自称已执行操作，也不展示推理过程。")
         content = json.dumps({"前文": context, "问题": question}, ensure_ascii=False)
     data = json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n"
+    events = run_cli(model, gateway, system, data, timeout)
+    if any(e.get("type") in ("tool_call_start", "tool_call_end") or
+           e.get("type") == "assistant_text" and e["data"].get("has_tools") for e in events):
+        raise ValueError
+    return events[-1]["data"]["result"].strip()
+
+
+def run_cli(model, gateway, system, data, timeout, *, project=None):
     args = [str(ROOT / "picode/bin/picode"), "--config", str(ROOT / "picode-state/config.yaml"),
             "--model", model, "--fallback", "off", "--safe-mode", "--max-turns", "1",
             "--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
             "--system-prompt", system, "--input-format", "stream-json",
             "--output-format", "stream-json", "-p"]
+    if project is not None:
+        if not gateway:
+            raise ValueError
+        command, grants = project
+        server = {"command": command[0], "args": command[1:]}
+        args[args.index("--max-turns") + 1] = "5"
+        args[args.index("--mcp-config") + 1] = json.dumps({"mcpServers": {"project": server}})
+        args[-1:] = ["--permission-mode", "default", "--allowed-tools", *grants, "-p"]
     with tempfile.TemporaryDirectory(dir=RAM) as tmp:
         work = Path(tmp) / "work"
         work.mkdir()
@@ -189,11 +205,9 @@ def generate(model, role, question, context, gateway=None, *, stage="draft", tim
     result = final.get("data", {})
     if (final.get("type") != "result" or final.get("subtype") != "success"
             or result.get("is_error") is not False or not isinstance(result.get("result"), str)
-            or not result["result"].strip()
-            or any(e.get("type") == "assistant_text" and e["data"].get("has_tools")
-                   for e in events)):
+            or not result["result"].strip()):
         raise ValueError
-    return result["result"].strip()
+    return events
 
 
 def safe_question(text):
@@ -271,6 +285,33 @@ class Conversation:
             approved = catalog(model, gateway, self.state)
         except (OSError, TypeError, ValueError, RecursionError):
             return "受保护型号清单校验失败，未调用模型。请检查审批和文件权限。"
+        if operations.START.match(text):
+            from . import workspace
+            if before_generate or not gateway:
+                return "仅受保护的本人直接工作区指令可操作，未执行。"
+            try:
+                request = operations.parse(text)
+                role, chosen, binding = routing.resolve(approved, model, self.routes, "worker", None)["draft"]
+            except (ValueError, KeyError):
+                return "指令或选型不受支持，未执行。" + workspace.HELP
+            editing = request.action in ("edit", "create")
+            if self.activity:
+                self.activity.begin("project", role, chosen if editing else "本地")
+            self.outcome = "tool_failed"
+            try:
+                reply = workspace.execute(self.memory_state, request, chosen, binding)
+                self.outcome = "tool_ok"
+                return reply
+            except workspace.VerificationFailed as exc:
+                return str(exc)
+            except subprocess.TimeoutExpired:
+                self.outcome = "timeout"
+                return "工具操作超时，未写入，未自动重试。"
+            except (OSError, KeyError, TypeError, ValueError, RecursionError, AttributeError):
+                return "项目未授权、文件不合规、工具失败或无可核验改动，未写入。" + workspace.HELP
+            finally:
+                if self.activity:
+                    self.activity.finish({"tool_ok": "verified", "timeout": "timeout"}.get(self.outcome, "failed"))
         status = f"PiCode / {model}（默认，不回退）" if model else "模型问答未启用"
         if self.selection_until:
             self.selection_until = time.monotonic() + dialogue.IDLE

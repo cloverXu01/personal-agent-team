@@ -15,7 +15,7 @@ import threading
 import time
 
 import team
-from core import routing
+from core import routing, operations
 from core.activity import Activity
 from . import chat, pmo, tracking
 
@@ -212,7 +212,8 @@ class Inbox:
             self.local(message, "队列已满，本条未执行，请稍后重试。")
             return
         try:
-            long_job = text.startswith("跟踪任务") or bool(routing.plan(text, team.NAMES)[1])
+            long_job = (text.startswith("跟踪任务") or bool(operations.START.match(text))
+                        or bool(routing.plan(text, team.NAMES)[1]))
         except ValueError:
             long_job = False
         if long_job:
