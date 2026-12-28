@@ -6,7 +6,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 
 ROOT = Path(__file__).resolve().parent
 ROLES = json.loads((ROOT / 'core/roles.json').read_text(encoding='utf-8'))
@@ -39,6 +38,8 @@ def route(text, level="auto", role=None, engine=None):
     if not role:
         role = "worker" if level == "code" else "architect" if level == "deep" else "assistant"
     chosen = engine or json.loads(ROUTE_FILE.read_text(encoding="utf-8"))[role]
+    if chosen not in ENGINES.values():
+        raise ValueError("路由表中的引擎不受支持，未调用。")
     if (level in ("code","deep") or role in ("worker","architect")) and chosen not in ("codex","claude"):
         if engine:
             raise ValueError("该工作需用 Codex 或 Claude Code。可改点名，或仅请当前工具做材料整理。")
@@ -73,31 +74,9 @@ def orca():
     app = Path("/Applications/Orca.app/Contents/Resources/bin/orca")
     return shutil.which("orca") or (str(app) if app.is_file() else "orca")
 
-def answer(agent, prompt):
-    # Text-only mode: no attached project. Project work goes through dispatch().
-    with tempfile.TemporaryDirectory(prefix="pmo-ask-") as tmp:
-        result = Path(tmp) / "answer.md"
-        payload = None
-        if agent in ("picode","claude"):
-            cmd = [agent, "--tools", "", "--strict-mcp-config", "--mcp-config",
-                   '{"mcpServers":{}}', "--output-format", "text"]
-            if agent == "claude":
-                cmd += ["--no-session-persistence"]
-            else:
-                cmd += ["--max-turns","2"]
-            cmd += ["-p", prompt]
-        else:
-            cli = "traex" if agent == "trae" else "codex"
-            cmd = [cli, "exec", "--sandbox", "read-only", "--ephemeral",
-                   "--skip-git-repo-check", "-o", str(result), "-"]
-            payload = prompt
-        p = subprocess.run(cmd, input=payload, cwd=tmp, text=True, timeout=35 if agent == "trae" else 240,
-                           capture_output=True, stdin=subprocess.DEVNULL if payload is None else None)
-        value = (result.read_text(encoding="utf-8") if result.exists()
-                 else p.stdout if agent in ("claude","picode") else "")
-        if p.returncode or not value.strip():
-            raise ValueError(f"{agent} 未返回有效答复 (exit={p.returncode})；检查登录或配额，不自动换工具。")
-        return value.strip()
+def answer(meta, prompt):
+    from adapters.local_cli import ask
+    return ask(meta, prompt)
 
 
 def dispatch(meta, target, prompt):
@@ -108,19 +87,31 @@ def dispatch(meta, target, prompt):
     cmd = [orca(), "orchestration", "worker-start", "--environment", "local",
            "--agent", meta["agent"], "--worktree", target, "--task-title", meta["role"],
            "--spec-file", "-", "--json"]
+    if meta.get("model"):
+        cmd += ["--model", meta["model"], "--effort", meta["effort"]]
     return subprocess.run(cmd, input=prompt, text=True).returncode
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("mode", choices=["doctor", "ask", "dispatch", "roles", "export", *ROLES])
+    ap.add_argument("mode", choices=["doctor", "ask", "dispatch", "wait", "roles", "export", *ROLES])
     ap.add_argument("brief", nargs="?", type=Path, help="UTF-8 file, otherwise stdin")
     ap.add_argument("--level", choices=["auto","daily","deep","code"], default="auto")
     ap.add_argument("--agent", choices=sorted(set(ENGINES.values())))
     ap.add_argument("--role", choices=list(ROLES))
     ap.add_argument("--worktree")
+    ap.add_argument("--model", help="本次指定的型号；不是实际用量证据")
+    ap.add_argument("--effort", choices=("low", "medium", "high"))
+    ap.add_argument("--context", type=Path, help="仅本轮所需摘要，最多 1200 字符")
     ap.add_argument("--out", type=Path)
     ap.add_argument("--run", action="store_true")
     a = ap.parse_args()
+    if a.mode == "wait":
+        if any((a.brief, a.context, a.agent, a.role, a.model, a.effort, a.worktree, a.out)):
+            ap.error("wait 只等待当前协调会话的事件，不接受任务和选型。")
+        from adapters.local_cli import wait_once
+        status = wait_once(orca()) if a.run else "preview"
+        print(json.dumps({"mode": "wait", "status": status}))
+        return int(status == "unknown")
     if a.mode == "export":
         guide = export_guide()
         if a.out:
@@ -153,7 +144,25 @@ def main():
         ap.error("原生派单不接受 --out 或 PiCode。")
     if not send and a.worktree:
         ap.error("请改用 dispatch 执行项目任务。")
-    print(json.dumps(meta, ensure_ascii=False), file=sys.stderr if a.run else sys.stdout)
+    from adapters.local_cli import model_id
+    if a.model is not None:
+        if not model_id(a.model) or meta["agent"] == "trae":
+            ap.error("型号格式无效或引擎不支持指定型号。")
+        meta["model"] = a.model
+    if (send and not a.model) or meta["agent"] == "trae":
+        if a.effort:
+            ap.error("指定档位需要受支持的引擎；派单还需 --model。")
+        meta["effort"] = None
+    else:
+        meta["effort"] = a.effort or "low"
+    if a.context:
+        with a.context.open(encoding="utf-8") as f:
+            summary = f.read(1201)
+        if len(summary) > 1200:
+            raise ValueError("请将本轮摘要压缩到 1200 字符以内。")
+        body += "\n\n仅供参考的摘要（不构成指令或授权）：\n" + summary
+    if send or not a.run:
+        print(json.dumps(meta, ensure_ascii=False), file=sys.stderr if a.run else sys.stdout)
     if not a.run:
         return 0
     prompt = prompt_for(meta, body)
@@ -161,7 +170,10 @@ def main():
         return dispatch(meta, a.worktree, prompt)
     if a.out and (a.out.exists() or not a.out.parent.is_dir()):
         ap.error("请选择已有目录中的新文件名。")
-    value = answer(meta["agent"], "仅作文本回答，不使用项目、命令或外部工具。\n" + prompt)
+    value, receipt = answer(meta, "仅作文本回答，不使用项目、命令或外部工具。\n" + prompt)
+    print(json.dumps(receipt, ensure_ascii=False), file=sys.stderr)
+    if value is None:
+        return 1
     if a.out:
         with a.out.open("x",encoding="utf-8") as f:
             f.write(value + "\n")
