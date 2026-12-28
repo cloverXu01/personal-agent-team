@@ -89,31 +89,102 @@ class Conversation(unittest.TestCase):
         self.assertEqual(self.generate.call_count, 7)
         self.assertIn("公开问", self.bot.answer("聊聊如何组织一次读书会"))
 
-    def test_approved_work_questions_and_conversation(self):
-        with patch.object(chat, "approved_gateway", return_value="pinned"):
-            self.assertIn("工作问答", self.bot.answer("支持什么模型？"))
-            self.bot.answer("需要组织内部评审，帮我列准备步骤。")
-            self.bot.answer("改成三条，每条写明截止时间")
-            self.assertIn("内部评审", self.generate.call_args.args[3])
-            self.bot.answer("再给一个方案")
-            self.assertEqual(len(self.bot.history), 2)
-            self.bot.answer("菜单")
-            self.bot.answer("请起草一封会议邀请")
-            self.assertEqual(self.generate.call_args.args[3], "")
-            self.bot.answer("清除上下文")
-            self.bot.answer("如何测试接口？")
-            self.assertFalse(self.generate.call_args.args[3])
-            with patch.object(pmo, "ask", return_value="快照"):
-                self.assertEqual(self.bot.answer("知识 示例"), "快照")
-            for blocked in ("密码：示例", "API_KEY=example", "bearer example", "访 问 令 牌",
-                            "ssh-key placeholder", "执行命令 echo example", "公开问 这是内部文件",
-                            "private_key: sample", "验证码：123456", "https://example.org/?token=sample"):
-                self.assertIn("未转发", self.bot.answer(blocked))
-            self.assertEqual(self.generate.call_count, 5)
-            self.bot.answer("如何安排下一次会议？")
-            self.assertNotIn("快照", str(self.generate.call_args))
-        self.assertIn("未转发", self.bot.answer("一个内部工作问题"))
+    def work_reply(self, reply="评审建议", **changes):
+        fields = dict(role="pmo", goal="准备评审", constraints="30 分钟", decisions="先定范围",
+                      draft="replace", reply=reply)
+        return json.dumps(dict(fields, **changes), ensure_ascii=False)
+
+    @patch.object(chat, "approved_gateway", return_value=("a", "b"))
+    def test_work_is_not_a_menu(self, _):
+        self.generate.return_value = self.work_reply("直接回答")
+        for question in ("有哪些 agent，有几种型号？", "我只有半小时准备评审，推荐哪位？",
+                         "那你先列三件事", "改成群里的一句话", "当前版本延期了，怎么跟客户说？",
+                         "角色分工变了，怎么和团队沟通？", "PMO 怎么准备评审？",
+                         "What can you do for this project?", "举个例子"):
+            self.assertEqual(self.bot.answer(question), "直接回答")
+            self.assertEqual(self.bot.outcome, "generated")
+            self.assertEqual(self.generate.call_args.args[2], question)
+        self.assertEqual(self.generate.call_count, 9)
+        self.assertIn("工作问答", self.bot.answer("菜单"))
+        self.assertIn("test/example", self.bot.answer("模型"))
+        self.assertIn("未接入", self.bot.answer("@Codex"))
+        self.assertEqual(self.generate.call_count, 9)
+
+    @patch.object(chat, "approved_gateway", return_value=("a", "b"))
+    def test_work_summary_correction_topic_and_expiry(self, _):
+        self.generate.return_value = self.work_reply("初稿", constraints="周二，30 分钟")
+        self.bot.answer("普通私聊正文标记")
+        for _ in range(4):
+            self.bot.answer("继续修订")
+        context = self.generate.call_args.args[3]
+        self.assertEqual(context["constraints"], "周二，30 分钟")
+        self.assertEqual(context["draft"], "初稿")
+        self.assertNotIn("普通私聊正文标记", str(context))
         self.assertFalse(self.bot.history)
+        self.generate.return_value = self.work_reply("新版", constraints="周五，30 分钟")
+        self.bot.answer("改到周五")
+        self.bot.answer("再压缩")
+        self.assertNotIn("周二", str(self.generate.call_args))
+        self.assertIn("周五", str(self.generate.call_args))
+        for reset in ("清除上下文", "换题", "切回自动"):
+            self.bot.answer(reset)
+            self.bot.answer("帮我拟一封邀请函")
+            self.assertFalse(self.generate.call_args.args[3])
+        self.bot.answer("换个话题：怎么规划一次徒步？")
+        self.assertFalse(self.generate.call_args.args[3])
+        self.bot.expire(float("inf"))
+        self.assertFalse(self.bot.task)
+        self.bot.answer("已过期")
+        self.assertFalse(self.generate.call_args.args[3])
+
+    @patch.object(chat, "approved_gateway", return_value=("a", "b"))
+    def test_protected_boundaries_and_local_read(self, _):
+        self.generate.return_value = self.work_reply()
+        self.bot.answer("准备内部评审，列步骤")
+        with patch.object(pmo, "ask", return_value="知识（本地快照）\n本地标记\n第二项\n第三项\n第四项") as read:
+            self.assertIn("本地标记", self.bot.answer("帮我查一下本地知识库里关于预算的内容"))
+            read.assert_called_once_with("知识 预算")
+            self.assertNotIn("第四项", self.bot.answer("我的工作简报有哪些？"))
+            self.assertEqual(read.call_args.args[0], "工作简报")
+            self.bot.answer("看看我的记忆")
+            self.assertEqual(read.call_args.args[0], "记忆")
+        for blocked in ("密码：示例", "API_KEY=example", "bearer example", "访 问 令 牌",
+                        "ssh-key placeholder", "执行命令 echo example", "公开问 这是内部文件",
+                        "private_key: sample", "验证码：123456", "https://example.org/?token=sample",
+                        "帮我把本地知识库里的资料发到群里"):
+            self.assertIn("未转发", self.bot.answer(blocked))
+        self.assertEqual(self.generate.call_count, 1)
+        self.bot.answer("如何测试接口？")
+        self.assertNotIn("本地标记", str(self.generate.call_args))
+        self.assertFalse(self.generate.call_args.args[3])
+
+    @patch.object(chat, "approved_gateway", return_value=("a", "b"))
+    def test_short_acknowledgement_can_update_a_longer_draft(self, _):
+        self.generate.return_value = self.work_reply("已修改草稿。", draft="新同事请周四上午十点参加。")
+        self.assertEqual(self.bot.answer("改为周四"), "已修改草稿。")
+        self.generate.return_value = self.work_reply("这是建议。", draft="keep")
+        self.bot.answer("还缺哪些信息？")
+        self.assertEqual(self.generate.call_args.args[3]["draft"], "新同事请周四上午十点参加。")
+        self.assertEqual(self.bot.task["draft"], "新同事请周四上午十点参加。")
+        self.bot.answer("菜单")
+        self.assertTrue(self.bot.task)
+        self.bot.expire(self.bot.task_until)
+        self.assertFalse(self.bot.task)
+
+    @patch.object(chat, "approved_gateway", return_value=("a", "b"))
+    def test_invalid_work_output_is_never_a_receipt(self, _):
+        for raw in ("not-json", self.work_reply("已发送到群里"), self.work_reply(role="other"),
+                    self.work_reply("approved", constraints="x"*5000), self.work_reply(draft="a"*3001)):
+            self.generate.return_value = raw
+            self.assertNotIn(raw, self.bot.answer("起草一条群公告"))
+            self.assertEqual(self.bot.outcome, "unavailable")
+            self.assertFalse(self.bot.task)
+        self.generate.return_value = self.work_reply("请大家提前准备。")
+        self.assertEqual(self.bot.answer("只草拟"), "请大家提前准备。")
+        self.assertTrue(self.bot.task)
+        with patch.object(chat, "approved_gateway", return_value=None):
+            self.assertIn("未转发", self.bot.answer("需要准备什么"))
+            self.assertFalse(self.bot.task)
 
     def test_pinned_gateway_is_opt_in_and_fails_closed(self):
         self.assertIsNone(chat.approved_gateway(self.state, "test/example"))

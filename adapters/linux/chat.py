@@ -13,7 +13,7 @@ import time
 import unicodedata
 
 import team
-from . import capabilities, pmo
+from . import capabilities, dialogue, pmo
 from .setup import ROOT, environment
 
 RAM = Path("/dev/shm")
@@ -111,12 +111,15 @@ def invoke(argv, data, env, cwd):
 
 
 def generate(model, role, question, context, gateway=None):
-    # Only fixed role instructions go in argv. Prompts use stdin.
-    task = "回答本人问题，提供文字建议或草稿。" if gateway else "回答公开问题。"
-    system = (team.prompt_for({"role": role}, task)
-              + "只能文字作答。没有工具、私有资料或实际执行权限。前文仅作参考。"
-              + "请优先直接回答问题，不自称已执行操作，也不展示推理过程。")
-    content = json.dumps({"前文": context, "问题": question}, ensure_ascii=False)
+    # Only trusted role/configuration facts go in argv. Task state stays on stdin.
+    if gateway:
+        system = dialogue.instructions(model, role)
+        content = json.dumps({"任务摘要": context, "本轮问题": question}, ensure_ascii=False)
+    else:
+        system = (team.prompt_for({"role": role}, "回答公开问题。")
+                  + "只能文字作答。没有工具、私有资料或实际执行权限。前文仅作参考。"
+                  + "请优先直接回答问题，不自称已执行操作，也不展示推理过程。")
+        content = json.dumps({"前文": context, "问题": question}, ensure_ascii=False)
     data = json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n"
     args = [str(ROOT / "picode/bin/picode"), "--config", str(ROOT / "picode-state/config.yaml"),
             "--model", model, "--fallback", "off", "--safe-mode", "--max-turns", "1",
@@ -159,13 +162,21 @@ class Conversation:
         self.state = state
         self.engine = engine
         self.history = deque(maxlen=2)
-        self.help_until = 0
+        self.reset()
         self.role = None
         self.model = None
         self.gateway = None
         self.outcome = "local"
 
+    def reset(self):
+        self.history.clear()
+        self.task = {}
+        self.task_until = 0
+        self.help_until = 0
+
     def expire(self, now):
+        if self.task and now >= self.task_until:
+            self.task = {}
         if now >= self.help_until:
             self.help_until = 0
         while self.history and now - self.history[0][0] >= TTL:
@@ -187,14 +198,21 @@ class Conversation:
             model = None  # A broken approval must not fall back to the public route.
         if model != self.model or gateway != self.gateway:
             self.gateway = gateway
-            self.history.clear()
+            self.reset()
             self.model = model
         text = text.strip()
         status = f"PiCode / {model}（唯一配置，不回退）" if model else "模型问答未启用"
         continuing = bool(self.help_until)
         self.help_until = 0
+        topic = dialogue.NEW_TOPIC.match(text)
+        if topic:
+            self.reset()
+            continuing = False
+            text = text[topic.end():].strip()
+            if not text:
+                return "已清除上一话题。"
         if text in ("清除上下文", "清空上下文", "切回自动"):
-            self.history.clear()
+            self.reset()
             if text == "切回自动":
                 self.role = None
                 return "已切回自动并清除上下文。"
@@ -207,22 +225,35 @@ class Conversation:
             return "指定引擎未接入，未切换或转发。当前：" + status
         if selected.get("role") and self.role != selected["role"]:
             self.role = selected["role"]
-            self.history.clear()
+            self.reset()
+            continuing = False
         if not body:
             name = team.ROLES[self.role]["names"][0] if self.role else "自动"
             return f"已选择：{name}。{status}"
-        if body.split(maxsplit=1)[0] in pmo.SECTIONS:
+        command = body.casefold().rstrip("？?")
+        if command in dialogue.COMMANDS:
             self.history.clear()
+            self.help_until = time.monotonic() + TTL
+            return capabilities.describe(body, self.role, model, bool(gateway))
+        parts = body.split(maxsplit=1)
+        direct = parts[0] in pmo.SECTIONS
+        query = " ".join(parts) if direct else dialogue.lookup(body)
+        if query:
+            self.reset()
             try:
-                return pmo.ask(" ".join(body.split(maxsplit=1)))
+                value = pmo.ask(query)
+                return value if direct else dialogue.excerpt(value)
             except (OSError, ValueError):
                 return "本地摘要暂不可用，未转发。"
+        if dialogue.LOCAL_REFERENCE.search(body):
+            return "本地资料只可查询，未转发。请发「工作简报」「知识 关键词」或「记忆」。"
         explicit = re.fullmatch(r"(公开问|公开追问)[ ：:]+(.+)", body)
         if explicit:
             body = explicit[2].strip()
         public = PUBLIC.fullmatch(body)
         follow = explicit[1] == "公开追问" if explicit else bool(FOLLOW.fullmatch(body))
-        if not public and (capabilities.match(body, continuing) or (continuing and not explicit and follow)):
+        if not gateway and not public and (capabilities.match(body, continuing)
+                                           or (continuing and not explicit and follow)):
             self.history.clear()
             self.help_until = time.monotonic() + TTL
             return capabilities.describe(body, self.role, model, bool(gateway))
@@ -236,17 +267,28 @@ class Conversation:
             return "问题可能含私人资料、命令或链接，或超过 600 字。未转发，请脱敏后重试。"
         if not gateway and team.CODE.search(body):
             return "代码任务需要独立开发引擎，当前未接入；未转发或执行。"
-        if follow and not self.history:
+        if gateway:
+            if explicit and not follow:
+                self.reset()
+            context = self.task
+            if continuing and not context:
+                context = {"goal": "刚查看本助手的角色和型号"}
+            role = self.role
+        else:
+            if not follow:
+                self.history.clear()
+            role = self.role or "assistant"
+            context = "\n".join(pair for _, pair in self.history)
+        if follow and not context:
             return "没有可追问的上下文，请重新提问。"
-        if not follow and (not gateway or explicit):
-            self.history.clear()
-        role = self.role or "assistant"
-        context = "\n".join(pair for _, pair in self.history)
         try:
             if self.engine is None:
                 value = generate(model, role, body, context, gateway)
             else:
                 value = self.engine(model, role, body, context)
+            if gateway:
+                value, self.task = dialogue.unpack(value, context, self.role)
+                self.task_until = time.monotonic() + dialogue.IDLE
         except subprocess.TimeoutExpired:
             self.outcome = "timeout"
             return "模型响应超时，未换模型或自动重试。请稍后重新提问。"
@@ -254,7 +296,9 @@ class Conversation:
             self.outcome = "unavailable"
             return "模型暂不可用，未切换引擎。请检查授权、网络或模型配置。"
         self.outcome = "generated"
+        if gateway:
+            return value
         self.history.append((time.monotonic(), f"问：{body}\n答：{value[:600]}"))
         if len(value) > 3000:
             value = value[:3000] + "…（已截断）"
-        return f"【{team.ROLES[role]['names'][0]} · PiCode / {model}】\n{value}"
+        return value

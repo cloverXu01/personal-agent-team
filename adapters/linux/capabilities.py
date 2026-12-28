@@ -49,22 +49,25 @@ def match(text, continuing):
 
 def describe(text, role, model, protected):
     names = [row["names"][0] for row in team.ROLES.values()]
-    current = team.ROLES[role]["names"][0] if role else f"自动（{team.ROLES['assistant']['names'][0]}）"
+    current = team.ROLES[role]["names"][0] if role else (
+        "自动（按任务选择）" if protected else f"自动（{team.ROLES['assistant']['names'][0]}）")
     status = (f"引擎：PiCode；型号：{model}（唯一配置，不回退）。"
               if model else "模型问答未启用，当前没有可用型号。")
     engine = "共用同一问答引擎" if model else "仅定义回答视角"
     lines = [f"当前角色：{current}。{status}",
              f"{len(names)} 个角色{engine}，不是独立模型：" + "、".join("@" + n for n in names),
-             "发「@PMO」换角色，发「切回自动」恢复助理。"
+             "发「@PMO」固定角色，发「切回自动」恢复自动选择。"
              "飞书不能换型号，须由部署者验证后更新配置。Codex、Claude、TraeX 未接入。",
              "不执行命令或派单。「工作简报」「知识」「记忆」只查本地。"]
+    if protected and text.casefold().rstrip("？?") in ("模型", "模型列表", "引擎", "models", "切换模型"):
+        return lines[0] + "飞书不能更换型号，换角色不会换模型。"
     if DETAIL.search(text.casefold()) or text.casefold().strip("？?！!。") in ("继续", "举个例子", "tell me more"):
         lines.extend(f"@{row['names'][0]}：{row['instruction']}" for row in team.ROLES.values())
     else:
         lines.append("问「各自负责什么」看分工。")
     if protected:
         lines.extend(["已启用受保护的工作问答，直接提问即可，例如「给我一份评审准备清单」。"
-                      "自然追问保留最近两轮、五分钟；发「清除上下文」开始新话题。",
+                      "仅在内存保留任务摘要和草稿，空闲 30 分钟过期。发「换题」或「清除上下文」重置。",
                       "@PiCode 只指定当前引擎。请勿发送密钥或口令。"])
     elif model:
         lines.extend(["@PiCode 只指定当前引擎。直接问「为什么天空是蓝色的？」；其他公开内容发「公开问 如何组织一次读书会？」",
