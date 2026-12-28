@@ -63,6 +63,26 @@ systemctl --user is-active "$unit"
 - [原生 Bot Agent 列表](https://github.com/stablyai/orca/blob/v1.4.324/src/shared/bots/core/bot-agents.ts)中的 `pi` 使用 `pi` 程序，不能用其他 CLI 冒名替换。测试版本拒绝 `picode` 型号枚举，有协调者时派单返回 `agent_unconfigured`。没有工作者交付或独立复核。浏览器能力不可用。已有独立 PMO 的合成 SDK 测试不证明 Orca 原生 Bot 可用。
 - 下一步需审核兼容的 Agent 适配和受保护模型出口，另行核准配对、凭据存储及工具范围，再由本人选择已授权 Agent 创建 Bot。不要把登录外部模型当作默认补救。先用无真实凭据的合成收件与发送拦截验证本人门禁、去重、不同工作者回执、跨会话记忆纠正和遗忘、工具拒绝，再安排单一消费者切换。配对相当于授予终端访问权，不属于本部署。不要同时运行两个同应用监听器。
 
+## 外部 PMO 写 Orca 任务账本：隔离验证
+
+可以复用本机的分工。原 [team-router](../team-router/SKILL.md) 让宿主协调，`team.py ask --run` 选择 CLI 做文字问答，而 `team.py dispatch --run` 单独启动 Orca worker，明确拒绝 PiCode。Linux 验证沿用 `team.route`，调用现有 PMO 的 `chat.approved_gateway → chat.generate → dialogue.unpack`，保留受保护通道校验、标准输入、工具禁用、超时和禁回退，未直接照搬本机的通用 CLI 参数。
+
+**为什么不注册一个原生 PiCode？** 在官方 1.4.324 中：
+
+- [插件扩展点](https://github.com/stablyai/orca/blob/v1.4.324/src/shared/plugins/contributions/plugin-contribution-points.ts)的 `agentHarnesses` 仍要求为空。官方 CLI 能校验通过新建的主题样例，给同一清单加一个 harness 后报 `plugin_invalid`。MCP 工具和事件插件不能替代 Agent。
+- [ACP 启动表](https://github.com/stablyai/orca/blob/v1.4.324/src/main/agent-acp/acp-launch-registry.ts)和 Bot 名单只列内置适配。某些已支持的 Agent 可以自配模型提供方，这不等同于给 Orca 注册一个新 CLI。[worker 命令别名](https://github.com/stablyai/orca/blob/v1.4.324/src/main/runtime/orchestration/workers/launch/configured-worker-agent-selector.ts)仍解析为已知 Agent。不要借用 `pi`、`dsh` 或其他 ID，也不要把现有网关凭据放入另一个客户端。
+- 独立测试中，原生型号查询报 `invalid_argument`；用有效协调者和 `worker-start --agent picode` 得到 `agent_unconfigured`。下面的验证只创建协调者账目，不请求启动 worker。
+
+在已安装上述服务文件且已授权[独立 PMO 受保护问答](../../linux/README.md)的 Linux 环境运行。**会真实调用一次已批准模型**，只接受固定开关，不接受题目或消息：
+
+```sh
+python3 -I -B adapters/orca/linux/probe_ledger.py --synthetic
+```
+
+脚本创建临时目录和另一套无网络、无配对、无 Bot 的 orcad，不连接常驻实例。协调终端仅运行固定的等待程序以持有本地句柄。宿主用官方 `run-create → task-create → task-update` 记账，在终端关闭后用新的 `task-list --full` 核对同一 Run 内每个任务的 ID、题目、状态和结果。故意错误的本地样例必须记为失败；随机排期题须由真实 PiCode 返回正确数字并通过独立乘法校验才记完成。仅写合成题和本地构造的摘要，不把模型原文当命令或回执。退出后清除临时环境。
+
+这些是**外部协调者核对并登记的结果**，没有原生 Dispatch、worker 回报或独立 Agent 复核。脚本不接入线上飞书，不提供从隔离环境向外调用模型的接口。生产化仍需要单独设计经授权的协调者身份、持久任务去重、超时对账和信息保留范围。
+
 ## 回滚
 
 ```sh
