@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 
-from . import chat, pmo
+from . import chat, pmo, tracking
 
 CONFIG = pmo.STATE / "feishu.json"
 
@@ -90,13 +90,16 @@ def receipts(db):
         return dict(conn.execute("SELECT status, count(*) FROM receipt GROUP BY status"))
 
 
-def deliver(item, db, reply, conversation=None):
+def deliver(item, db, reply, conversation=None, tracker=None):
     event, message, text = item
     if not claim(db, event, message, int(time.time())):
         return
     status = "failed"
     try:
-        result = conversation.answer(text) if conversation else pmo.ask(text)
+        if tracker:
+            result = tracker.handle(text, conversation)
+        else:
+            result = conversation.answer(text) if conversation else pmo.ask(text)
         reply(message, result)
         status = "accepted"
     finally:
@@ -136,6 +139,8 @@ def listen():
     pending = queue.Queue(maxsize=8)
     conversation = chat.Conversation()
     client, reply = build(config(), pending.put_nowait)
+    tracker = tracking.Tracker()
+    tracker.start()
 
     def process():
         while True:
@@ -145,7 +150,7 @@ def listen():
                 conversation.expire(time.monotonic())
                 continue
             try:
-                deliver(item, pmo.STATE / "seen.sqlite", reply, conversation)
+                deliver(item, pmo.STATE / "seen.sqlite", reply, conversation, tracker)
             except Exception:
                 # No payload/error logging or replay on ambiguous delivery.
                 (pmo.STATE / "delivery-failed").touch()

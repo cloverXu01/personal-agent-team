@@ -2,7 +2,7 @@
 
 用户级 systemd + 私有 Unix 套接字，不依赖 Mac、Orca 或入站端口。要求 Python 3.10+ 和独占的 Unix 账号；同一 Unix 用户可访问套接字和私有文件。
 
-另见[隔离的 Linux Orca 服务](../orca/linux/README.md)。它可单独验证宿主与任务账本，未替换本入口，也不消费飞书消息。
+可选接入[隔离的常驻 Orca 账本](../orca/linux/README.md)。它不消费飞书消息；普通对话不依赖账本。
 
 | 能力 | 可用范围 |
 |---|---|
@@ -12,6 +12,9 @@
 | 飞书 | 第二个可选服务。官方长连接，只回复新应用中本人的私聊文本，未授权时保持禁用。 |
 
 ## 本人私聊怎么用
+
+- **显式跟踪（需部署者启用）**：私聊发送 `跟踪任务：模拟排期，7 项每项 13 分钟，共多少分钟？只答数字`，应看到 91 和一个 T 开头的随机编号。直接复制回复末尾的 `任务状态 T…` 整行查询。编号不是授权凭据，仍须通过同一应用和本人私聊校验。
+- 只认开头的完整命令和冒号。普通提问、草稿、菜单、查资料和查状态不建任务。显式任务只沿用角色，不读取或覆盖普通对话的草稿。完成仅表示受保护的模型返回了通过格式检查的文字且状态已读回，不保证答案正确、飞书送达或执行了外部操作。模型超时或中断记失败；账本异常显示待核对，不要重发原任务，稍后按编号查询。
 
 - `菜单`、`模型`、`角色`：直接查看本地配置，不调用模型。只有一个经部署者核准的 PiCode 型号，不自动回退。点名 `@Claude`、`@Codex`、`@TraeX` 会提示未接入。
 - **已获准的受保护模式**：直接问「有哪些角色，能用哪个型号？」→「我时间不多，谁适合帮我准备评审？」→「列出三个准备动作」→「写成一句群里能用的话」。开放式问题由同一模型结合当前配置、真实角色表和任务摘要回答。自动模式按目标选视角，`@研究员` 可固定视角，`切回自动` 恢复自动选择。模型不能发群消息、访问文件、修改任务或派单。要求发群只提供草稿。聊天回包和模型建议都不是外部操作回执。请勿提供凭据、超出授权范围的资料或他人隐私。
@@ -71,7 +74,7 @@ tar -xf team.tar --no-same-owner -C "$base/app"
 cd "$base/app"
 python3 team.py roles
 python3 team.py export >/dev/null
-python3 -m unittest adapters.linux.test_pmo adapters.linux.test_chat -v
+python3 -m unittest adapters.linux.test_pmo adapters.linux.test_chat adapters.linux.test_tracking -v
 for unit in personal-team-pmo.service personal-team-feishu.service; do
   test "$(systemctl --user show "$unit" -p LoadState --value)" = not-found
   test ! -L "$units/$unit"
@@ -124,7 +127,7 @@ base="$HOME/.local/share/personal-agent-team"
 cd "$base/app"
 python3 -m pip --isolated install --ignore-installed --only-binary=:all: --target "$base/sdk" \
   lark-oapi==1.10.0 websockets==13.1
-PYTHONPATH="$base/sdk" python3 -s -m unittest adapters.linux.test_pmo adapters.linux.test_chat -v
+PYTHONPATH="$base/sdk" python3 -s -m unittest adapters.linux.test_pmo adapters.linux.test_chat adapters.linux.test_tracking -v
 ```
 
 确认 SDK 测试没有跳过。真实 SDK 解析合成事件，拦截回复方法，不连接飞书或发送消息。
@@ -142,6 +145,32 @@ systemctl --user is-active personal-team-feishu.service
 ```
 
 10 分钟外和超前超过 60 秒的消息丢弃；仅存事件与消息标识的散列、接收时间及结果类别，随新消息清理一天前记录。队列有界，发送前占位，超时、溢出或进程退出可能丢回复，不自动重发。处理失败留下 .local/delivery-failed 标记。进程 active 不等于平台连通。两个服务均禁用 stdout/stderr 和 core dump。轮换时先停监听，在平台撤销旧密钥，由本人移走旧配置后再 setup。
+
+## 可选：显式任务跟踪
+
+先安装[常驻 Orca](../orca/linux/README.md)，并单独完成受保护问答认证。只使用专用、无配对的 profile；在其中注册唯一用于记账的文件夹工作区 `/profile/team`，不用真实项目。没有该目录和工作区时才做以下首次登记，已有部署跳过：
+
+```sh
+cd ~/.local/share/personal-agent-team/app
+mkdir -m 700 ~/.local/share/personal-team-orca/profile/team
+python3 -B -s -c 'from adapters.linux.ledger import _cli; _cli("repo","add","--kind","folder","--path","/profile/team")'
+```
+
+在应用目录执行一次初始化。不要同时启动第二个飞书监听器。下方合成验收会真实调用一次批准模型，在常驻 Run 留下三条匿名记录；仅当工作区空闲时运行，勿与真实任务并行。合成身份、事件和去重库均独立，不使用真实聊天，SDK 回复和 Python 网络连接已拦截。
+
+```sh
+umask 077
+cd ~/.local/share/personal-agent-team/app
+python3 -B -s -m adapters.linux.tracking --init
+PYTHONPATH=../sdk python3 -B -s -m adapters.linux.probe_tracking --synthetic
+systemctl --user restart personal-team-feishu.service
+systemctl --user is-active personal-team-pmo personal-team-feishu personal-team-orca
+```
+
+- 飞书先校验应用、本人、私聊和时效，再按原有事件与消息散列去重。只在通过本地检查、即将生成文字时写入本人专用的 `.local/tracking.sqlite`，三列为随机编号、更新时间、状态。未启用、权限过宽或无法写入时拒绝跟踪，不走公开问答。普通聊天不访问账本。
+- 本地先记 running，生成后写待核对状态。外部 PMO 通过隔离的官方 CLI 检索固定 Run，按编号先查后建，编号中的 UUID 同时作为创建请求幂等键。Orca 的 spec、标题和显示名仅为编号，不传 result、备注、正文、用户或消息标识。Orca 自身管理内部 Run、终端、任务 ID 和时间。无自动过期；按编号只能查询状态，不能恢复文本。
+- 写入后重新核对唯一记录、空结果和目标状态。查询已确认的编号也须再次读回；数据冲突、断连、回执丢失均不报成功。后台约每 30 秒对账，服务启动将未完成生成标成中断，绝不重放模型或重发消息。启动时或首次写入恢复专用协调终端，只运行固定等待程序；拒绝绑定其他在线终端或不唯一的 Run。状态查询和对账不触发第二次生成。
+- 验收包含非本人拒绝、重复投递、普通草稿不登记、随机算术、模拟模型超时、真实创建后模拟丢回执、重新打开本地库和常驻读回。连接存在不能证明客户端送达。回滚时先停唯一飞书单元，还原旧版 `feishu.py`、`chat.py`，移走新版专用的 `tracking.py`、`ledger.py`、`probe_tracking.py`、`test_tracking.py`，重启原单元。保留去重库、跟踪库、原配置和专用 Run；回滚期间不再对账。
 
 ## 更新与回滚
 

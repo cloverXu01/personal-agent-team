@@ -189,11 +189,13 @@ class Conversation:
             return None
         return value if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}", value) else None
 
-    def answer(self, text):
+    def answer(self, text, *, before_generate=None):
         self.outcome = "local"
         self.expire(time.monotonic())
         model = self.configured_model()
         gateway = approved_gateway(self.state, model)
+        if before_generate and not gateway:
+            return "跟踪任务需要已核准的受保护模型，未转发。"
         if gateway is None and os.path.lexists(self.state / "protected-chat.json"):
             model = None  # A broken approval must not fall back to the public route.
         if model != self.model or gateway != self.gateway:
@@ -281,6 +283,8 @@ class Conversation:
             context = "\n".join(pair for _, pair in self.history)
         if follow and not context:
             return "没有可追问的上下文，请重新提问。"
+        if before_generate:
+            before_generate()
         try:
             if self.engine is None:
                 value = generate(model, role, body, context, gateway)
