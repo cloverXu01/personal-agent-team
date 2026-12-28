@@ -13,7 +13,8 @@ import time
 import unicodedata
 
 import team
-from . import capabilities, dialogue, pmo
+from core import collaboration, memory
+from . import capabilities, cooperate, dialogue, pmo, preferences
 from .setup import ROOT, environment
 
 RAM = Path("/dev/shm")
@@ -92,12 +93,12 @@ def safe_work_question(text):
             and all(c.isprintable() or c in "\n\r\t" for c in text))
 
 
-def invoke(argv, data, env, cwd):
+def invoke(argv, data, env, cwd, timeout=None):
     with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, cwd=cwd, env=env,
                           start_new_session=True) as child:
         try:
-            output, _ = child.communicate(data.encode(), timeout=TIMEOUT)
+            output, _ = child.communicate(data.encode(), timeout=TIMEOUT if timeout is None else timeout)
         except subprocess.TimeoutExpired:
             try:
                 os.killpg(child.pid, signal.SIGKILL)
@@ -110,10 +111,10 @@ def invoke(argv, data, env, cwd):
         return output.decode()
 
 
-def generate(model, role, question, context, gateway=None):
+def generate(model, role, question, context, gateway=None, *, stage="draft", timeout=None):
     # Only trusted role/configuration facts go in argv. Task state stays on stdin.
     if gateway:
-        system = dialogue.instructions(model, role)
+        system = cooperate.instructions(model, role, stage)
         content = json.dumps({"任务摘要": context, "本轮问题": question}, ensure_ascii=False)
     else:
         system = (team.prompt_for({"role": role}, "回答公开问题。")
@@ -130,13 +131,14 @@ def generate(model, role, question, context, gateway=None):
         work = Path(tmp) / "work"
         work.mkdir()
         env = environment()
+        env["HOME"] = tmp
         for key in ("PICODE_HOME", "PICODE_CONFIG_HOME", "PICODE_CONFIG_DIR", "PICODE_CODE_CACHE_DIR",
                     "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "TMPDIR"):
             env[key] = str(Path(tmp) / "state") if key.startswith("PICODE") else tmp
         if gateway:
             env["NODE_OPTIONS"] = '--require="' + str(Path(__file__).with_name("gateway.cjs")) + '"'
             env["TEAM_GATEWAY"], env["TEAM_BOOTSTRAP"] = gateway
-        stream = invoke(args, data, env, work)
+        stream = invoke(args, data, env, work) if timeout is None else invoke(args, data, env, work, timeout)
     events = [json.loads(line) for line in stream.splitlines() if line.strip()]
     if not events or events[0].get("type") != "system" or events[0].get("model") != model:
         raise ValueError
@@ -158,9 +160,12 @@ def safe_question(text):
 
 
 class Conversation:
-    def __init__(self, state=pmo.STATE, engine=None):
+    def __init__(self, state=pmo.STATE, engine=None, *, memory_state=None):
         self.state = state
         self.engine = engine
+        self.memory_state = memory_state if memory_state is not None else state
+        self.preferences = preferences.Preferences(self.memory_state)
+        self.receipts = ()
         self.history = deque(maxlen=2)
         self.reset()
         self.role = None
@@ -169,12 +174,15 @@ class Conversation:
         self.outcome = "local"
 
     def reset(self):
+        self.preferences.pending = None
+        self.recalled = ()
         self.history.clear()
         self.task = {}
         self.task_until = 0
         self.help_until = 0
 
     def expire(self, now):
+        self.preferences.expire(now)
         if self.task and now >= self.task_until:
             self.task = {}
         if now >= self.help_until:
@@ -191,6 +199,7 @@ class Conversation:
 
     def answer(self, text, *, before_generate=None):
         self.outcome = "local"
+        self.receipts = ()
         self.expire(time.monotonic())
         model = self.configured_model()
         gateway = approved_gateway(self.state, model)
@@ -220,6 +229,7 @@ class Conversation:
                 return "已切回自动并清除上下文。"
             return "已清除问答上下文。"
         try:
+            text, reviewer = cooperate.plan(text) if gateway else (text, None)
             selected, body = team.mentions(text)
         except ValueError:
             return "点名无效。请发「菜单」查看角色和模型。"
@@ -237,6 +247,18 @@ class Conversation:
             self.history.clear()
             self.help_until = time.monotonic() + TTL
             return capabilities.describe(body, self.role, model, bool(gateway))
+        without = preferences.WITHOUT.match(body)
+        if without:
+            self.reset()
+            body = body[without.end():].strip()
+            if not body:
+                return "已清空当前上下文，长期记忆未删除。"
+        local = self.preferences.handle(body, approved=bool(gateway), tracked=bool(before_generate))
+        if local is not None:
+            pending = self.preferences.pending
+            self.reset()
+            self.preferences.pending = pending
+            return local
         parts = body.split(maxsplit=1)
         direct = parts[0] in pmo.SECTIONS
         query = " ".join(parts) if direct else dialogue.lookup(body)
@@ -272,9 +294,20 @@ class Conversation:
         if gateway:
             if explicit and not follow:
                 self.reset()
+            try:
+                facts = () if explicit or without else memory.recall(self.preferences.store, body)
+            except (OSError, ValueError, TypeError, RecursionError):
+                self.reset()
+                return "长期记忆存储异常，未调用模型。请检查目录权限和格式。"
+            scopes = tuple(f.key for f in facts)
+            if self.recalled and scopes != self.recalled:
+                self.reset()
+            self.recalled = scopes
             context = self.task
             if continuing and not context:
                 context = {"goal": "刚查看本助手的角色和型号"}
+            if facts:
+                context = dict(context, 参考事实=json.dumps([vars(f) for f in facts], ensure_ascii=False))
             role = self.role
         else:
             if not follow:
@@ -285,14 +318,29 @@ class Conversation:
             return "没有可追问的上下文，请重新提问。"
         if before_generate:
             before_generate()
+        if gateway:
+            executor = cooperate.Protected(model, gateway, role, reviewer, generate, self.engine)
+            outcome = collaboration.run(executor, body, context, review=bool(reviewer))
+            self.receipts = outcome.receipts
+            last = self.receipts[-1]
+            if outcome.result is None:
+                self.outcome = "timeout" if last.status == "timeout" else "unavailable"
+                stage = {"draft": "模型生成", "review": "独立复核", "revise": "修订"}[last.stage]
+                cause = {"timeout": "超时", "blocked": "缺少必要依据"}.get(last.status, "失败")
+                return f"{stage}{cause}，未确认完成，未换模型或自动重试。"
+            self.task = dict(outcome.result.summary)
+            self.task_until = time.monotonic() + dialogue.IDLE
+            self.outcome = "generated"
+            suffix = ""
+            if reviewer:
+                suffix = ("\n\n同模型独立复核后已修订，修订稿未再次复核。" if last.stage == "revise"
+                          else "\n\n同模型独立复核通过。")
+            return outcome.result.text + suffix
         try:
             if self.engine is None:
                 value = generate(model, role, body, context, gateway)
             else:
                 value = self.engine(model, role, body, context)
-            if gateway:
-                value, self.task = dialogue.unpack(value, context, self.role)
-                self.task_until = time.monotonic() + dialogue.IDLE
         except subprocess.TimeoutExpired:
             self.outcome = "timeout"
             return "模型响应超时，未换模型或自动重试。请稍后重新提问。"
@@ -300,8 +348,6 @@ class Conversation:
             self.outcome = "unavailable"
             return "模型暂不可用，未切换引擎。请检查授权、网络或模型配置。"
         self.outcome = "generated"
-        if gateway:
-            return value
         self.history.append((time.monotonic(), f"问：{body}\n答：{value[:600]}"))
         if len(value) > 3000:
             value = value[:3000] + "…（已截断）"

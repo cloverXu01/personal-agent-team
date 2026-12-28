@@ -20,7 +20,7 @@ STATE = Path.home() / ".local/share/personal-agent-team/app/.local"
 def exercise(tmp):
     from lark_oapi.api.im.v1.resource.message import Message
 
-    conversation = chat.Conversation(STATE)
+    conversation = chat.Conversation(STATE, memory_state=tmp)
     require(chat.approved_gateway(STATE, conversation.configured_model()))
     store = tmp / "tracking.sqlite"
     seen = tmp / "seen.sqlite"

@@ -124,7 +124,8 @@ class Tracker:
         if not task or not task[1].strip() or task[1].startswith(("跟踪任务", "任务状态")):
             return HELP
         # A fresh task cannot inherit chat content or overwrite the ordinary conversation.
-        isolated = chat.Conversation(conversation.state, conversation.engine)
+        isolated = chat.Conversation(conversation.state, conversation.engine,
+                                     memory_state=conversation.memory_state)
         isolated.role = conversation.role
         number = None
 
