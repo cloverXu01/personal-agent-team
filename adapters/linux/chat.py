@@ -78,9 +78,46 @@ def approved_gateway(state, model):
     return None
 
 
-def catalog(model, gateway):
-    # A model name alone never grants a route. Production has one pinned policy.
-    return {model: gateway} if model and gateway else {}
+def catalog(model, gateway, state):
+    """Extend a valid approval with explicit selector -> wire ID bindings only."""
+    if not model or not gateway:
+        return {}
+    choices = {model: gateway}
+    path = state / "protected-models.json"
+    if not os.path.lexists(path):
+        return choices
+    st = path.lstat()
+    if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid()
+            or st.st_mode & 0o077 or st.st_size > 4096):
+        raise ValueError
+    extra = json.loads(path.read_text())
+    approval = hashlib.sha256((state / "protected-chat.json").read_bytes()).hexdigest()
+    if (not isinstance(extra, dict) or set(extra) != {"approval", "models"}
+            or extra["approval"] != approval or not isinstance(extra["models"], dict)
+            or not 1 <= len(extra["models"]) <= 8 or "/" not in model):
+        raise ValueError
+    provider = model.split("/", 1)[0] + "/"
+    used = {model.casefold()}
+    for name, wire in extra["models"].items():
+        if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,100}", name)
+                or not isinstance(wire, str) or not wire.startswith(provider)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,100}", wire[len(provider):])
+                or name.casefold() in used or wire.casefold() in used):
+            raise ValueError
+        used.update((name.casefold(), wire.casefold()))
+        choices[name] = (*gateway, wire)
+    return choices
+
+
+def aliases(approved):
+    names = {}
+    for selector, binding in approved.items():
+        wire = binding[2] if len(binding) == 3 else selector
+        for name in (selector, wire, wire.rsplit("/", 1)[-1]):
+            key = name.casefold()
+            if names.setdefault(key, selector) != selector:
+                names[key] = None  # Ambiguous aliases never choose a model.
+    return names
 
 
 SECRET = re.compile(
@@ -142,7 +179,8 @@ def generate(model, role, question, context, gateway=None, *, stage="draft", tim
             env[key] = str(Path(tmp) / "state") if key.startswith("PICODE") else tmp
         if gateway:
             env["NODE_OPTIONS"] = '--require="' + str(Path(__file__).with_name("gateway.cjs")) + '"'
-            env["TEAM_GATEWAY"], env["TEAM_BOOTSTRAP"] = gateway
+            env["TEAM_GATEWAY"], env["TEAM_BOOTSTRAP"] = gateway[:2]
+            env["TEAM_WIRE_MODEL"] = gateway[2] if len(gateway) == 3 else model
         stream = invoke(args, data, env, work) if timeout is None else invoke(args, data, env, work, timeout)
     events = [json.loads(line) for line in stream.splitlines() if line.strip()]
     if not events or events[0].get("type") != "system" or events[0].get("model") != model:
@@ -219,7 +257,8 @@ class Conversation:
         gateway = approved_gateway(self.state, model)
         if before_generate and not gateway:
             return "跟踪任务需要已核准的受保护模型，未转发。"
-        if gateway is None and os.path.lexists(self.state / "protected-chat.json"):
+        if gateway is None and any(os.path.lexists(self.state / name)
+                                   for name in ("protected-chat.json", "protected-models.json")):
             model = None  # A broken approval must not fall back to the public route.
         if model != self.model or gateway != self.gateway:
             if self.model is not None:
@@ -228,8 +267,11 @@ class Conversation:
             self.reset()
             self.model = model
         text = text.strip()
-        status = f"PiCode / {model}（唯一配置，不回退）" if model else "模型问答未启用"
-        approved = catalog(model, gateway)
+        try:
+            approved = catalog(model, gateway, self.state)
+        except (OSError, TypeError, ValueError, RecursionError):
+            return "受保护型号清单校验失败，未调用模型。请检查审批和文件权限。"
+        status = f"PiCode / {model}（默认，不回退）" if model else "模型问答未启用"
         if self.selection_until:
             self.selection_until = time.monotonic() + dialogue.IDLE
         continuing = bool(self.help_until)
@@ -251,7 +293,7 @@ class Conversation:
         once_role = once_model = None
         if gateway:
             try:
-                choice = routing.selection(text, team.ROLES, approved)
+                choice = routing.selection(text, team.ROLES, approved, aliases=aliases(approved))
             except ValueError:
                 return "未切换或调用。请指定可用完整型号和有效范围。可用：" + "、".join(approved)
             if choice:
@@ -287,6 +329,11 @@ class Conversation:
             continuing = False
         if not body:
             name = team.ROLES[self.role]["names"][0] if self.role else "自动"
+            if gateway:
+                active = self.routes.get(self.role, self.routes.get(None, model))
+                if active not in approved:
+                    return "当前话题选择已失效，未调用。请切回自动。"
+                status = f"PiCode / {active}（不回退）"
             return f"已选择：{name}。{status}"
         command = body.casefold().rstrip("？?")
         if gateway and (routing.inventory(body, team.ROLES) or command in dialogue.COMMANDS):
@@ -363,7 +410,10 @@ class Conversation:
                 role = team.route(body)[0]["role"]
             if role == reviewer and reviewer:
                 reviewer = "qa" if role == "supervisor" else "supervisor"
-            routes = routing.resolve(approved, model, self.routes, role, reviewer, once_model)
+            try:
+                routes = routing.resolve(approved, model, self.routes, role, reviewer, once_model)
+            except KeyError:
+                return "话题中的型号不再可用，未调用。请切回自动或重新指定。"
         else:
             if not follow:
                 self.history.clear()

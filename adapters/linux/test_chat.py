@@ -212,9 +212,13 @@ class Conversation(unittest.TestCase):
             process.env.TEAM_BOOTSTRAP = hash("https://init.invalid/start");
             const assert = require("node:assert/strict");
             global.fetch = async (_, options) => assert.equal(options.redirect, "error");
+            process.env.TEAM_WIRE_MODEL = "test/second";
             require(process.argv[1]);
             (async () => {
-                await fetch("https://approved.invalid/send", {method: "POST"});
+                await fetch("https://approved.invalid/send", {method: "POST", body: JSON.stringify({model: "test/second"})});
+                await fetch("https://approved.invalid/send", {method: "POST", body: Buffer.from(JSON.stringify({model: "test/second"}))});
+                await assert.rejects(fetch("https://approved.invalid/send", {method:"POST"}));
+                await assert.rejects(fetch("https://approved.invalid/send", {method:"POST", body: JSON.stringify({model: "test/first"})}));
                 await fetch("https://init.invalid/start");
                 await assert.rejects(fetch("https://init.invalid/start", {method:"POST"}));
                 await assert.rejects(fetch("https://init.invalid/start?extra=1"));

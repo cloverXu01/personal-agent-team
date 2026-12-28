@@ -48,7 +48,7 @@ def inventory(text, roles):
     return not LIST.sub("", phrase)
 
 
-def selection(text, roles, models):
+def selection(text, roles, models, *, aliases=None):
     """Return (role, model, once, body) or None. None model resets a role pin."""
     phrase = text.strip().rstrip("。")
     once = bool(ONCE.match(phrase))
@@ -71,7 +71,7 @@ def selection(text, roles, models):
     match = re.fullmatch(
         rf"(?:请)?(?:把|让|将|给)?\s*[@＠]?({who})?\s*(?:的)?(?:模型|型号)?\s*"
         r"(切换到|切换为|切到|改用|换成|改成|切回|恢复|使用|用|指定)\s*(?:模型|型号)?\s*"
-        r"([^：:，,\s]+)(?:[：:，,\s]+(.+))?", phrase, re.I | re.S)
+        r"([a-z]+ +[0-9]+(?:\.[0-9]+)+|[^：:，,\s]+)(?:[：:，,\s]+(.+))?", phrase, re.I | re.S)
     if match and match[2] in ("用", "使用") and re.match(r"(?:一|两|三|中文|英文|表格|简短|通俗|一句|简洁|更|列表|项目符号)", match[3]):
         # A format request after a role mention is not a model identifier.
         match = None
@@ -80,6 +80,8 @@ def selection(text, roles, models):
         choice, body = match[3], (match[4] or "").strip()
         if choice == "自动" and role and not once and not body:
             return role, None, False, ""
+        if choice not in models and aliases:
+            choice = aliases.get(choice.casefold().replace(" ", "-"), choice)
         if choice not in models or once and not body or not once and body:
             raise ValueError
         return role, choice, once, body

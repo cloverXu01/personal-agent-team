@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -55,6 +56,43 @@ class Progress(unittest.TestCase):
             self.assertEqual(self.bot.answer(text), "ok")
         self.assertEqual([c.args[1] for c in self.engine.call_args_list], ["assistant", "architect", "research"])
         self.assertEqual(self.bot.role, "architect")
+
+    def test_pinned_catalog_no_cross_provider_or_stale_route(self):
+        policy = self.state / "protected-chat.json"
+        policy.write_text("fixture")
+        path = self.state / "protected-models.json"
+        config = {"approval": hashlib.sha256(policy.read_bytes()).hexdigest(),
+                  "models": {"Review-2": "test/second"}}
+        path.write_text(json.dumps(config))
+        path.chmod(0o600)
+        self.assertIn("Review-2", self.bot.answer("你能用哪些模型？"))
+        self.assertIn("Review-2", self.bot.answer("本话题让监督员用 Review-2"))
+        self.assertIn("Review-2", self.bot.answer("监督员用什么模型？"))
+        self.assertNotIn("唯一", self.bot.answer("@助理"))
+        for bad in ({"Review-2": "external/second"}, {"-bad": "test/second"},
+                    {"Review-2": "test/first"}, {"Review-2": "test/new?value"}):
+            path.write_text(json.dumps(dict(config, models=bad)))
+            self.assertIn("未调用", self.bot.answer("协作：验算"))
+        path.write_text(json.dumps(config))
+        path.chmod(0o644)
+        self.assertIn("未调用", self.bot.answer("协作：验算"))
+        path.chmod(0o600)
+        policy.write_text("new gate")
+        self.assertIn("未调用", self.bot.answer("协作：验算"))
+        path.unlink()
+        self.assertIn("未调用", self.bot.answer("协作：验算"))
+        self.engine.assert_not_called()
+        self.bot.answer("切回自动")
+        self.assertEqual(self.bot.answer("起草"), "ok")
+
+    def test_model_selector_and_approved_wire_aliases(self):
+        with patch.object(chat, "catalog", return_value={
+                "test/first": ("a", "b"), "Review-2.1-Local": ("a", "b", "test/review-2.1")}):
+            for name in ("Review-2.1-Local", "REVIEW 2.1", "test/review-2.1"):
+                self.assertEqual(self.bot.answer(f"这次用 {name}：列要点"), "ok")
+                self.assertEqual(self.engine.call_args.args[0], "Review-2.1-Local")
+            self.assertIn("未切换或调用", self.bot.answer("这次用 REVIEW 2.9：列要点"))
+            self.assertEqual(self.engine.call_count, 3)
 
     def test_two_synthetic_models_review_revision_and_reset(self):
         with patch.object(chat, "catalog", return_value={"test/first": ("a","b"), "test/second": ("c","d")}):
