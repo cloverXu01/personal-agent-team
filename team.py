@@ -14,11 +14,11 @@ ROUTE_FILE = ROOT / 'adapters/routes.json'
 NAMES = {n.lower(): key for key, v in ROLES.items() for n in [key, *v["names"]]}
 ENGINES = {"claude": "claude", "claude code": "claude", "codex": "codex",
            "picode": "picode", "trae": "trae", "traex": "trae"}
-CODE = re.compile(r"开发|写.{0,6}(代码|程序|脚本)|改.{0,6}(代码|文件|接口)|代码|修复|编程|重构|调试|实现|报错|编译|补丁|bug|debug|coding|refactor|implement|\.py\b", re.I)
+CODE = re.compile(r"开发|写.{0,6}(代码|程序|脚本)|改.{0,6}(代码|文件|接口)|代码|修复|编程|编码|重构|调试|实现|报错|编译|补丁|bug|debug|coding|refactor|implement|\.py\b", re.I)
 THINK = re.compile(r"深度|复杂|架构|推理|论证|推导|根因|决策|权衡|深入|难题|trade.?off|architecture", re.I)
 
 
-def route(text, level="auto", role=None, engine=None):
+def mentions(text, role=None, engine=None):
     text = text.strip()
     while text.startswith(("@", "＠")):
         m = re.match(r"^[@＠](claude code|[^\s:：@＠]+)(?:[\s:：]+|$)", text, re.I)
@@ -32,6 +32,12 @@ def route(text, level="auto", role=None, engine=None):
         else:
             raise ValueError("未知或重复的点名：" + name)
         text = text[m.end():].strip()
+    return {k: v for k, v in (("role", role), ("engine", engine)) if v}, text
+
+
+def route(text, level="auto", role=None, engine=None):
+    selected, text = mentions(text, role, engine)
+    role, engine = selected.get("role"), selected.get("engine")
     if not text or len(text.encode()) > 48000:
         raise ValueError("需要非空、最多 48000 字节的正文。")
     if level == "auto":

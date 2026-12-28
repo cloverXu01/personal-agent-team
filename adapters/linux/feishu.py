@@ -1,0 +1,142 @@
+"""Owner-only text replies via the official long connection client."""
+import argparse
+from contextlib import closing
+from getpass import getpass
+import hashlib
+import json
+import logging
+import os
+import queue
+import re
+import sqlite3
+import stat
+import sys
+import threading
+import time
+
+from . import pmo
+
+CONFIG = pmo.STATE / "feishu.json"
+
+
+def validate(cfg):
+    if (not isinstance(cfg, dict) or set(cfg) != {"app", "secret", "owner"}
+            or not re.fullmatch(r"cli_[a-zA-Z0-9]+", cfg["app"])
+            or not re.fullmatch(r"ou_[a-zA-Z0-9]+", cfg["owner"])
+            or not re.fullmatch(r"\S{12,256}", cfg["secret"])):
+        raise ValueError
+    return cfg
+
+
+def setup():
+    if not sys.stdin.isatty():
+        raise ValueError
+    cfg = validate({"app": getpass("全新应用 App ID："),
+                    "secret": getpass("全新应用 App Secret："),
+                    "owner": getpass("本人在该新应用下的 open_id：")})
+    pmo.STATE.mkdir(mode=0o700, exist_ok=True)
+    with CONFIG.open("x", encoding="utf-8") as out:
+        json.dump(cfg, out)
+
+
+def config():
+    info = CONFIG.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+            or info.st_mode & 0o077):
+        raise ValueError
+    return validate(json.loads(CONFIG.read_text()))
+
+
+def parse(data, cfg, now):
+    try:
+        header, event = data.header, data.event
+        sender, msg = event.sender, event.message
+        if not (header.event_type == "im.message.receive_v1" and header.app_id == cfg["app"]
+                and sender.sender_type == "user" and sender.sender_id.open_id == cfg["owner"]
+                and msg.chat_type == "p2p" and msg.message_type == "text"
+                and -60 <= now - int(msg.create_time) / 1000 <= 600
+                and re.fullmatch(r"om_[a-zA-Z0-9_-]{1,128}", msg.message_id)
+                and re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", header.event_id)
+                and len(msg.content) <= 24576):
+            return
+        text = json.loads(msg.content)["text"]
+        if isinstance(text, str) and text.strip() and len(text.encode()) <= pmo.LIMIT:
+            return header.event_id, msg.message_id, text
+    except (AttributeError, KeyError, ValueError, TypeError, OverflowError, RecursionError):
+        return
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def claim(db, event_id, message_id, now):
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS seen (event TEXT PRIMARY KEY, "
+                     "message TEXT UNIQUE, received INTEGER)")
+        conn.execute("DELETE FROM seen WHERE received < ?", (now - 86400,))
+        return conn.execute("INSERT OR IGNORE INTO seen VALUES (?, ?, ?)",
+                            (digest(event_id), digest(message_id), now)).rowcount == 1
+
+
+def deliver(item, db, reply):
+    event, message, text = item
+    if claim(db, event, message, int(time.time())):
+        reply(message, pmo.ask(text))
+
+
+def build(cfg, enqueue):
+    import lark_oapi as lark
+    from lark_oapi.api.im.v1 import ReplyMessageRequest, ReplyMessageRequestBody
+
+    api = (lark.Client.builder().app_id(cfg["app"]).app_secret(cfg["secret"])
+           .timeout(8).log_level(lark.LogLevel.ERROR).build())
+
+    def reply(message, text):
+        body = (ReplyMessageRequestBody.builder().msg_type("text")
+                .content(json.dumps({"text": text}, ensure_ascii=False))
+                .uuid(digest(message)[:32]).build())
+        request = ReplyMessageRequest.builder().message_id(message).request_body(body).build()
+        if not api.im.v1.message.reply(request).success():
+            raise RuntimeError
+
+    def receive(data):
+        item = parse(data, cfg, time.time())
+        if item:
+            enqueue(item)
+
+    handler = (lark.EventDispatcherHandler.builder("", "")
+               .register_p2_im_message_receive_v1(receive).build())
+    return lark.ws.Client(cfg["app"], cfg["secret"], event_handler=handler,
+                          log_level=lark.LogLevel.ERROR), reply
+
+
+def listen():
+    pending = queue.Queue(maxsize=32)
+    client, reply = build(config(), pending.put_nowait)
+
+    def process():
+        while True:
+            item = pending.get()
+            try:
+                deliver(item, pmo.STATE / "seen.sqlite", reply)
+            except Exception:
+                # No payload/error logging or replay on ambiguous delivery.
+                (pmo.STATE / "delivery-failed").touch()
+            finally:
+                del item
+                pending.task_done()
+
+    threading.Thread(target=process, daemon=True).start()
+    client.start()
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    logging.disable(logging.CRITICAL)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("setup", "listen"))
+    try:
+        (setup if parser.parse_args().action == "setup" else listen)()
+    except Exception:
+        sys.exit("请检查新应用配置、文件权限、依赖或连接状态。")

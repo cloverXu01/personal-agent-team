@@ -1,0 +1,18 @@
+[Unit]
+Description=Personal team offline PMO
+
+[Service]
+WorkingDirectory=%h/.local/share/personal-agent-team/app
+ExecStart=/usr/bin/python3 -B -s -m adapters.linux.pmo serve
+Environment=PYTHONPATH=
+UMask=0077
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+LimitCORE=0
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=default.target
