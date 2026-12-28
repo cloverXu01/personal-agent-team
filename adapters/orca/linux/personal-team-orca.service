@@ -1,0 +1,23 @@
+[Unit]
+Description=Isolated Orca server (no pairing)
+StartLimitIntervalSec=300
+StartLimitBurst=4
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/personal-team-orca
+ExecStartPre=/usr/bin/python3 -I -B %h/.local/share/personal-team-orca/orca_guard.py before
+ExecStart=/bin/sh %h/.local/share/personal-team-orca/isolated-orca.sh serve
+ExecStartPost=/usr/bin/python3 -I -B %h/.local/share/personal-team-orca/orca_guard.py observe
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=25
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=default.target
