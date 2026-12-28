@@ -57,7 +57,7 @@ def describe(text, role, model, protected):
     lines = [f"当前角色：{current}。{status}",
              f"{len(names)} 个角色{engine}，不是独立模型：" + "、".join("@" + n for n in names),
              "发「@PMO」固定角色，发「切回自动」恢复自动选择。"
-             "飞书不能换型号，须由部署者验证后更新配置。Codex、Claude、TraeX 未接入。",
+             "未核准型号须由部署者验证。Codex、Claude、TraeX 未接入。",
              "不执行命令或派单。「工作简报」「知识」「记忆」只查本地。"]
     if protected and text.casefold().rstrip("？?") in ("模型", "模型列表", "引擎", "models", "切换模型"):
         return lines[0] + "飞书不能更换型号，换角色不会换模型。"
@@ -75,4 +75,22 @@ def describe(text, role, model, protected):
         lines.extend(["@PiCode 只指定当前引擎。直接问「为什么天空是蓝色的？」；其他公开内容发「公开问 如何组织一次读书会？」",
                       "追问用「再简短一点」或「公开追问 …」，最多两轮、五分钟。发「清除上下文」重置。"
                       "请勿发送私人或内部资料。"])
+    return "\n".join(lines)
+
+
+def choices(text, role, default, approved, overrides):
+    name = team.ROLES[role]["names"][0] if role else "自动"
+    current = overrides.get(role, overrides.get(None, default))
+    count = "唯一核准型号" if len(approved) == 1 else "核准型号"
+    lines = [f"当前角色：{name}；PiCode / {current}。{count}：" + "、".join(approved) + "。不回退。"]
+    if re.search("角色|roles?|分工|职责|分别|各自", text, re.I) or any(
+            row["names"][0] in text for row in team.ROLES.values()):
+        for key, row in team.ROLES.items():
+            assigned = overrides.get(key, overrides.get(None, default))
+            lines.append(f"@{row['names'][0]} · {assigned}：{'、'.join(row['names'][1:])}")
+        lines.append("角色代表文字职责，不授予执行权限。")
+    elif text.casefold() in ("菜单", "帮助", "help", "menu", "agents"):
+        lines.append(describe(text, role, default, True).split("\n", 1)[1])
+    lines.append(f"「这次让助理用 {default}：任务」仅本次；「本话题让监督员用 {default}」"
+                 "指定复核角色的型号；「切回自动」重置。问「进度」或「在线吗」查最近活动。")
     return "\n".join(lines)

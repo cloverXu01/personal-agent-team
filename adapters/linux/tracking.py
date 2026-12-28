@@ -126,7 +126,11 @@ class Tracker:
         # A fresh task cannot inherit chat content or overwrite the ordinary conversation.
         isolated = chat.Conversation(conversation.state, conversation.engine,
                                      memory_state=conversation.memory_state)
+        conversation.expire(time.monotonic())
         isolated.role = conversation.role
+        isolated.routes = conversation.routes.copy()
+        isolated.selection_until = conversation.selection_until
+        isolated.activity = conversation.activity
         number = None
 
         def begin():

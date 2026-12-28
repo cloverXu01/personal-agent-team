@@ -13,7 +13,7 @@ import time
 import unicodedata
 
 import team
-from core import collaboration, memory
+from core import collaboration, memory, routing
 from . import capabilities, cooperate, dialogue, pmo, preferences
 from .setup import ROOT, environment
 
@@ -76,6 +76,11 @@ def approved_gateway(state, model):
     except (OSError, KeyError, TypeError, ValueError, RecursionError):
         pass
     return None
+
+
+def catalog(model, gateway):
+    # A model name alone never grants a route. Production has one pinned policy.
+    return {model: gateway} if model and gateway else {}
 
 
 SECRET = re.compile(
@@ -168,10 +173,16 @@ class Conversation:
         self.receipts = ()
         self.history = deque(maxlen=2)
         self.reset()
-        self.role = None
+        self.activity = None
+        self.auto()
         self.model = None
         self.gateway = None
         self.outcome = "local"
+
+    def auto(self):
+        self.role = None
+        self.routes = {}
+        self.selection_until = 0
 
     def reset(self):
         self.preferences.pending = None
@@ -183,6 +194,9 @@ class Conversation:
 
     def expire(self, now):
         self.preferences.expire(now)
+        if self.selection_until and now >= self.selection_until:
+            self.auto()
+            self.reset()
         if self.task and now >= self.task_until:
             self.task = {}
         if now >= self.help_until:
@@ -208,41 +222,76 @@ class Conversation:
         if gateway is None and os.path.lexists(self.state / "protected-chat.json"):
             model = None  # A broken approval must not fall back to the public route.
         if model != self.model or gateway != self.gateway:
+            if self.model is not None:
+                self.auto()
             self.gateway = gateway
             self.reset()
             self.model = model
         text = text.strip()
         status = f"PiCode / {model}（唯一配置，不回退）" if model else "模型问答未启用"
+        approved = catalog(model, gateway)
+        if self.selection_until:
+            self.selection_until = time.monotonic() + dialogue.IDLE
         continuing = bool(self.help_until)
         self.help_until = 0
         topic = dialogue.NEW_TOPIC.match(text)
         if topic:
+            self.auto()
             self.reset()
             continuing = False
             text = text[topic.end():].strip()
             if not text:
                 return "已清除上一话题。"
-        if text in ("清除上下文", "清空上下文", "切回自动"):
+        if text in ("清除上下文", "清空上下文", "切回自动", "恢复自动", "切回自动模式"):
+            self.auto()
             self.reset()
-            if text == "切回自动":
-                self.role = None
+            if "自动" in text:
                 return "已切回自动并清除上下文。"
             return "已清除问答上下文。"
+        once_role = once_model = None
+        if gateway:
+            try:
+                choice = routing.selection(text, team.ROLES, approved)
+            except ValueError:
+                return "未切换或调用。请指定可用完整型号和有效范围。可用：" + "、".join(approved)
+            if choice:
+                target, chosen, once, text = choice
+                if once:
+                    once_role, once_model = target, chosen
+                elif chosen != "":
+                    name = team.ROLES[target]["names"][0] if target else "默认"
+                    if chosen is None:
+                        self.routes.pop(target, None)
+                    else:
+                        self.routes[target] = chosen
+                    self.selection_until = time.monotonic() + dialogue.IDLE
+                    return f"当前话题：{name} → {chosen or '自动'}。不回退。"
+                else:
+                    text = "@" + target + " " + text
         try:
-            text, reviewer = cooperate.plan(text) if gateway else (text, None)
+            text, reviewer = routing.plan(text, team.NAMES) if gateway else (text, None)
             selected, body = team.mentions(text)
         except ValueError:
             return "点名无效。请发「菜单」查看角色和模型。"
         if selected.get("engine", "picode") != "picode":
             return "指定引擎未接入，未切换或转发。当前：" + status
+        if once_role or once_model:
+            if selected.get("role") and once_role and selected["role"] != once_role:
+                return "单次角色冲突，未调用。"
+            named = selected.pop("role", None)
+            once_role = once_role or named
         if selected.get("role") and self.role != selected["role"]:
             self.role = selected["role"]
+            self.selection_until = time.monotonic() + dialogue.IDLE
             self.reset()
             continuing = False
         if not body:
             name = team.ROLES[self.role]["names"][0] if self.role else "自动"
             return f"已选择：{name}。{status}"
         command = body.casefold().rstrip("？?")
+        if gateway and (routing.inventory(body, team.ROLES) or command in dialogue.COMMANDS):
+            self.help_until = time.monotonic() + TTL
+            return capabilities.choices(body, self.role, model, approved, self.routes)
         if command in dialogue.COMMANDS:
             self.history.clear()
             self.help_until = time.monotonic() + TTL
@@ -308,7 +357,13 @@ class Conversation:
                 context = {"goal": "刚查看本助手的角色和型号"}
             if facts:
                 context = dict(context, 参考事实=json.dumps([vars(f) for f in facts], ensure_ascii=False))
-            role = self.role
+            role = once_role or self.role
+            if role is None and (reviewer or self.routes or team.CODE.search(body) or team.THINK.search(body)):
+                # Only reuse the shared role decision, never its desktop engine.
+                role = team.route(body)[0]["role"]
+            if role == reviewer and reviewer:
+                reviewer = "qa" if role == "supervisor" else "supervisor"
+            routes = routing.resolve(approved, model, self.routes, role, reviewer, once_model)
         else:
             if not follow:
                 self.history.clear()
@@ -319,10 +374,12 @@ class Conversation:
         if before_generate:
             before_generate()
         if gateway:
-            executor = cooperate.Protected(model, gateway, role, reviewer, generate, self.engine)
+            executor = cooperate.Protected(routes, generate, self.engine, self.activity)
             outcome = collaboration.run(executor, body, context, review=bool(reviewer))
             self.receipts = outcome.receipts
             last = self.receipts[-1]
+            if self.activity:
+                self.activity.finish(last.status, dict(outcome.result.summary).get("role") if outcome.result else None)
             if outcome.result is None:
                 self.outcome = "timeout" if last.status == "timeout" else "unavailable"
                 stage = {"draft": "模型生成", "review": "独立复核", "revise": "修订"}[last.stage]
@@ -333,8 +390,9 @@ class Conversation:
             self.outcome = "generated"
             suffix = ""
             if reviewer:
-                suffix = ("\n\n同模型独立复核后已修订，修订稿未再次复核。" if last.stage == "revise"
-                          else "\n\n同模型独立复核通过。")
+                same = "同模型" if routes["draft"][1] == routes["review"][1] else ""
+                suffix = "\n\n" + same + ("独立复核后已修订，修订稿未再次复核。" if last.stage == "revise"
+                                       else "独立复核通过。")
             return outcome.result.text + suffix
         try:
             if self.engine is None:

@@ -13,12 +13,16 @@
 
 ## 本人私聊怎么用
 
+- **查选型**：问「有哪些模型可用？」「各角色分别用什么模型」「监督员用的是什么模型？」。答案来自当前授权，只有一个时明确说明；聊天不能注册新型号。以下用 M 代表复制的完整型号，不能直接输入 M。
+- **指定**：发 `切换到架构师` 或 `@架构师` 固定当前话题主角色；`这次让研究员用 M：列出验证依据` 仅改变本轮起草和修订，下一轮恢复原选择。`本话题让监督员用 M` 设置该角色被调用时的型号，不会自行触发复核。`监督员切回自动` 只撤销该角色配置。`切回自动`、`换题`、`清除上下文`、空闲 30 分钟或重启清除话题选择。不要依赖隐式换题隔离。
+- **进度**：长任务（明确协作、规则匹配复核或跟踪前缀）先确认排队。其他受保护生成仍在处理时约 4 秒后确认，最多一次，不额外申请消息编辑权限。私聊 `进度`、`现在进度如何？` 或 `还在线吗？` 不排在模型后面；独立接收线程只做去重、应答和入队，不改会话。显示进程内最近一次生成的阶段、角色、型号、耗时及最近活动；自动选角未返回前不猜角色。等待完整响应不代表模型仍有心跳。长任务末尾附简短阶段回执；模型返回、复核、外部执行、平台送达是不同事实。
+- **边界**：自动确认与最终答复用不同幂等键。消息发送或本地存储本身阻塞时查询仍可能延迟。不记录进度正文、推理或提示词，不推测百分比。近期状态在 30 分钟后不再显示，重启即清空。只有显式跟踪可按编号跨重启核对，不自动重放未完成的请求。
 - **协作**：发 `@助理 @监督员 排期共 7 项，每项 13 分钟，检查总时长`，第一个角色起草，第二个复核。也可发 `协作：起草一份读书会流程并检查时间冲突`。对比方案、权衡风险或要求交叉检查等会按文字规则触发复核，非语义保证。普通问答只调用一次，`单次：对比两种方案` 可显式跳过自动复核。单独点名仍可固定角色。
 - **长期记忆**：发 `请记住，我写周报时喜欢先写结论`，核对候选，5 分钟内复制完整的 `确认保存 …`，或发 `取消保存`。再发 `起草周报` 可按范围参考。用 `查看长期记忆`、`我的周报偏好是什么？`、`把周报偏好改为先写风险`（需再次确认）、`忘记周报偏好`（精确匹配直接删除）。还可以说 `记住：评审经验是先查边界`、`记住：晨会决定为每人发言五分钟`。不指定范围的“我喜欢…”归到“回答”，仅在提到该范围时使用。
 - **边界**：`不要参考记忆，帮我写周报` 清除当前摘要并跳过本轮召回。新条目只在受保护模式接受确认，公开问答不召回。记忆操作在本地处理，不得放进跟踪任务。仅保存 2–20 字的范围、类型和 1–80 字的明确事实，不存整条消息。相同范围和类型只保留一条，最多 50 条。格式不明请按提示重述，不要提交凭据、他人信息或原始对话。规则拦截不等同于能识别所有秘密。
 
 - **显式跟踪（需部署者启用）**：私聊发送 `跟踪任务：模拟排期，7 项每项 13 分钟，共多少分钟？只答数字`，应看到 91 和一个 T 开头的随机编号。直接复制回复末尾的 `任务状态 T…` 整行查询。编号不是授权凭据，仍须通过同一应用和本人私聊校验。
-- 只认开头的完整命令和冒号。普通提问、草稿、菜单、查资料和查状态不建任务。显式任务只沿用角色，不读取或覆盖普通对话的草稿。完成仅表示受保护的模型返回了通过格式检查的文字且状态已读回，不保证答案正确、飞书送达或执行了外部操作。模型超时或中断记失败；账本异常显示待核对，不要重发原任务，稍后按编号查询。
+- 只认开头的完整命令和冒号。普通提问、草稿、菜单、查资料和查状态不建任务。显式任务只沿用角色和本话题选型，不读取或覆盖普通对话的草稿。完成仅表示受保护的模型返回了通过格式检查的文字且状态已读回，不保证答案正确、飞书送达或执行了外部操作。模型超时或中断记失败；账本异常显示待核对，不要重发原任务，稍后按编号查询。
 
 - `菜单`、`模型`、`角色`：直接查看本地配置，不调用模型。只有一个经部署者核准的 PiCode 型号，不自动回退。点名 `@Claude`、`@Codex`、`@TraeX` 会提示未接入。
 - **已获准的受保护模式**：直接问「有哪些角色，能用哪个型号？」→「我时间不多，谁适合帮我准备评审？」→「列出三个准备动作」→「写成一句群里能用的话」。开放式问题由同一模型结合当前配置、真实角色表和任务摘要回答。自动模式按目标选视角，`@研究员` 可固定视角，`切回自动` 恢复自动选择。模型不能发群消息、访问文件、修改任务或派单。要求发群只提供草稿。聊天回包和模型建议都不是外部操作回执。请勿提供凭据、超出授权范围的资料或他人隐私。
@@ -58,7 +62,7 @@ probe 仅在 SDK 和模型都已安装后手动运行。它用合成身份、随
 在可信开发机上从审查过的提交打包。只转移白名单包，不复制工作区、.git、.local、账号或凭据，不在服务器登录 GitHub。
 
 ```sh
-git archive -o team.tar HEAD team.py core/roles.json core/协作约定.md core/collaboration.py core/memory.py adapters/routes.json adapters/offline.py \
+git archive -o team.tar HEAD team.py core/roles.json core/协作约定.md core/collaboration.py core/memory.py core/routing.py core/activity.py adapters/routes.json adapters/offline.py \
   adapters/linux skills/team-agenda/SKILL.md skills/team-delivery/SKILL.md \
   skills/team-distill/SKILL.md skills/team-evidence/SKILL.md \
   tasks/模板.md tasks/看板.md knowledge/模板.md memory/长期.md reviews/候选.md
@@ -78,7 +82,7 @@ tar -xf team.tar --no-same-owner -C "$base/app"
 cd "$base/app"
 python3 team.py roles
 python3 team.py export >/dev/null
-python3 -m unittest adapters.linux.test_pmo adapters.linux.test_chat adapters.linux.test_tracking adapters.linux.test_team -v
+python3 -m unittest adapters.linux.test_pmo adapters.linux.test_chat adapters.linux.test_tracking adapters.linux.test_team adapters.linux.test_progress -v
 for unit in personal-team-pmo.service personal-team-feishu.service; do
   test "$(systemctl --user show "$unit" -p LoadState --value)" = not-found
   test ! -L "$units/$unit"
@@ -104,7 +108,7 @@ python3 -m adapters.linux.pmo ask <<<'切回自动'
 
 ## 协作和长期记忆的验收
 
-[可替换的核心接口与离线执行器](../../core/README.md)不选供应商。线上适配器在单一消费线程内串行运行，同一已核准模型、每阶段独立的内存目录和进程，不共享会话、不调用工具或外部回退。一次任务最多三次调用，单次 40 秒，总预算 85 秒。复核只接收本轮要求和初稿；必要时将复核意见交给新进程修订。没有第二次复核时明确标注。角色不同不代表异构模型、原生子代理或真实项目执行。必要上下文不足时请在本轮写明验收条件。超时、不可核实或格式错误时不会把草稿作为成功回执；阶段耗时与状态只在内存中，跟踪账本仍不存正文。
+[可替换的核心接口与离线执行器](../../core/README.md)不选供应商。线上适配器在单一工作线程内串行生成，同一已核准模型、每阶段独立的内存目录和进程，不共享会话、不调用工具或外部回退。一次任务最多三次调用，单次 40 秒，总预算 85 秒。复核只接收本轮要求和初稿；必要时将复核意见交给新进程修订。没有第二次复核时明确标注。角色不同不代表异构模型、原生子代理或真实项目执行。必要上下文不足时请在本轮写明验收条件。超时、不可核实或格式错误时不会把草稿作为成功回执；阶段耗时与状态只在内存中，跟踪账本仍不存正文。
 
 在审核过的候选目录运行 `PYTHONPATH=../sdk python3 -B -s -m adapters.linux.probe_team --synthetic`。会用已批准模型真实起草一道算术题，先验证初稿正确，再人为引入一处错误，要求独立复核和修订；另一次真实调用检验只取匹配范围。使用独立临时记忆、合成身份和官方 SDK 回调，拦截最终发送。另测错误身份、重复事件、模拟复核超时、跨进程打开、修改、遗忘与迁移。测试不访问本人记忆或生产任务表，不代表实际平台送达。
 
@@ -145,7 +149,7 @@ base="$HOME/.local/share/personal-agent-team"
 cd "$base/app"
 python3 -m pip --isolated install --ignore-installed --only-binary=:all: --target "$base/sdk" \
   lark-oapi==1.10.0 websockets==13.1
-PYTHONPATH="$base/sdk" python3 -s -m unittest adapters.linux.test_pmo adapters.linux.test_chat adapters.linux.test_tracking adapters.linux.test_team -v
+PYTHONPATH="$base/sdk" python3 -s -m unittest adapters.linux.test_pmo adapters.linux.test_chat adapters.linux.test_tracking adapters.linux.test_team adapters.linux.test_progress -v
 ```
 
 确认 SDK 测试没有跳过。真实 SDK 解析合成事件，拦截回复方法，不连接飞书或发送消息。
@@ -190,9 +194,17 @@ systemctl --user is-active personal-team-pmo personal-team-feishu personal-team-
 - 写入后重新核对唯一记录、空结果和目标状态。查询已确认的编号也须再次读回；数据冲突、断连、回执丢失均不报成功。后台约每 30 秒对账，服务启动将未完成生成标成中断，绝不重放模型或重发消息。启动时或首次写入恢复专用协调终端，只运行固定等待程序；拒绝绑定其他在线终端或不唯一的 Run。状态查询和对账不触发第二次生成。
 - 验收包含非本人拒绝、重复投递、普通草稿不登记、随机算术、模拟模型超时、真实创建后模拟丢回执、重新打开本地库和常驻读回。连接存在不能证明客户端送达。回滚时先停唯一飞书单元，还原旧版 `feishu.py`、`chat.py`，移走新版专用的 `tracking.py`、`ledger.py`、`probe_tracking.py`、`test_tracking.py`，重启原单元。保留去重库、跟踪库、原配置和专用 Run；回滚期间不再对账。
 
+## 迁移复用边界
+
+通用运行副本的角色、协作约定、四个 team 技能和空白模板直接复用，无需搬运宿主目录。入口沿用 `team.mentions`；需要预先固定执行视角时使用 `team.route` 的角色结果，不采用桌面引擎表授予执行能力。共享层 [routing](../../core/routing.py) 负责点名协作、选型与阶段映射，[activity](../../core/activity.py) 只接收阶段元数据；执行调度、任务回执、记忆仍用原有核心。桌面 team-router 是对宿主的指引，不是持续会话或自动重启程序；桌面原生工作者、项目读写、技能授权、历史会话不会随模板迁移。服务重启由用户服务管理器负责，任务对账由原跟踪器负责。
+
+候选目录运行 `PYTHONPATH=../sdk python3 -B -s -m adapters.linux.probe_progress --synthetic`：合成事件经过唯一入口同款调度器，在真实受保护调用尚未结束时查进度与在线，拦截确认和最终答复。测试耗时不含平台链路。双型号分配、超时和并发拒绝由 test_progress 使用合成执行器验证，不能由此声称第二个型号已开通。
+
 ## 更新与回滚
 
-本次协作升级涉及 `adapters/linux/` 下的 chat、capabilities、dialogue、tracking、probe_tracking 五个原有程序。上线前在私有回滚目录保留这些文件和新旧摘要。撤回时停唯一飞书入口，核对文件摘要，恢复五个旧文件；移走本次新增的 cooperate、preferences、probe_team、test_team 及 `adapters/offline.py`、`core/collaboration.py`、`core/memory.py`。保留私有记忆和去重、跟踪库，旧程序忽略新增长期条目。只启动原入口，核验三服务、连接与离线命令。需要恢复协作时重新部署整套匹配版本，勿混用模块。
+进度升级先保留 chat、cooperate、tracking、dialogue、capabilities、feishu 六个旧模块及新旧摘要。回滚时停唯一飞书单元，核对摘要后还原六个模块，移走新增的 core/routing.py、core/activity.py 和 adapters/linux 下的 test_progress.py、probe_progress.py，再启动原单元。核验三服务、SDK 连接和原有去重。不要还原旧数据库或复制私有文件。之前的独立版本按下述范围撤回。
+
+上一版协作升级涉及 `adapters/linux/` 下的 chat、capabilities、dialogue、tracking、probe_tracking 五个原有程序。上线前在私有回滚目录保留这些文件和新旧摘要。撤回时停唯一飞书入口，核对文件摘要，恢复五个旧文件；移走本次新增的 cooperate、preferences、probe_team、test_team 及 `adapters/offline.py`、`core/collaboration.py`、`core/memory.py`。保留私有记忆和去重、跟踪库，旧程序忽略新增长期条目。只启动原入口，核验三服务、连接与离线命令。需要恢复协作时重新部署整套匹配版本，勿混用模块。
 
 更新前备份 adapters/linux/ 下受审查的旧版程序和说明，单独保留私有状态和 unit。先在同级候选目录运行测试与合成 probe，再原子替换文件，只重启 personal-team-feishu.service。异常时停止该单元，核对更新前后文件摘要，恢复旧版程序及原有配置，移走本次新增的授权文件和新版专用模块，再启动该单元。若旧版已有 .local/chat-model 则保留。旧版忽略新增的 receipt 表，不删 seen.sqlite，以免重复处理。不要把任何私有目录复制到代码包。
 
