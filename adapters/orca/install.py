@@ -37,7 +37,7 @@ for item in "shared calendar task doc drive wiki im minutes sheets base".split()
     if (src/"SKILL.md").is_file():
         links[bot/"skills"/src.name] = src
 runtime = ("team.py", "AGENTS.md", "Orca快速开始.md", "core/roles.json",
-           "core/协作约定.md", "adapters/routes.json", "adapters/orca/team-router/SKILL.md",
+           "core/协作约定.md", "adapters/routes.json", "adapters/local_cli.py", "adapters/orca/team-router/SKILL.md",
            "tasks/模板.md", "tasks/看板.md",
            "knowledge/模板.md", "memory/长期.md", "reviews/候选.md",
            "skills/team-agenda/SKILL.md", "skills/team-delivery/SKILL.md",
