@@ -65,7 +65,7 @@ def unpack(agent, stdout, output, receipt):
     return data["result"]
 
 
-def ask(meta, prompt):
+def ask(meta, prompt, *, command=()):
     agent, effort = meta["agent"], meta["effort"]
     model = ["--model", meta["model"]] if meta.get("model") else []
     receipt = {**meta, "usage": [], "status": "failed"}
@@ -73,7 +73,9 @@ def ask(meta, prompt):
         with tempfile.TemporaryDirectory(prefix="pmo-ask-") as tmp:
             output = Path(tmp) / "answer.md"
             payload = prompt
-            if agent in ("picode", "claude"):
+            if command:
+                cmd = list(command)
+            elif agent in ("picode", "claude"):
                 cmd = [agent, *model, "--effort", effort, "--max-turns", "1",
                        "--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
                 if agent == "picode":
@@ -82,15 +84,17 @@ def ask(meta, prompt):
                     payload = json.dumps({"type": "user", "message": {"role": "user", "content": prompt}}) + "\n"
                 else:
                     cmd += ["--no-session-persistence", "--output-format", "json", "-p"]
-            else:
+            elif agent in ("trae", "codex"):
                 cmd = ["traex" if agent == "trae" else "codex", "exec", "--sandbox", "read-only",
                        "--ephemeral", "--skip-git-repo-check", "-o", str(output)]
                 if agent == "codex":
                     cmd += [*model, "--json", "-c", f'model_reasoning_effort="{effort}"']
                 cmd += ["-"]
+            else:
+                raise ValueError("未知问答协议。")
             process = subprocess.run(cmd, input=payload, cwd=tmp, text=True, capture_output=True,
                                      timeout=35 if agent == "trae" else 240)
-            value = unpack(agent, process.stdout, output, receipt)
+            value = process.stdout if command else unpack(agent, process.stdout, output, receipt)
             if not process.returncode and isinstance(value, str) and value.strip():
                 receipt["status"] = "answered"
                 return value.strip(), receipt
